@@ -1,0 +1,583 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Album Genre Classifier</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Mono:ital,wght@0,300;0,400;1,300&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #0a0a0a;
+        --surface: #111;
+        --border: #222;
+        --accent: #e8ff47;
+        --accent2: #ff4f4f;
+        --text: #f0f0f0;
+        --muted: #555;
+        --radius: 2px;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        background: var(--bg);
+        color: var(--text);
+        font-family: "DM Mono", monospace;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 48px 24px 80px;
+        position: relative;
+        overflow-x: hidden;
+      }
+
+      /* Noise grain overlay */
+      body::before {
+        content: "";
+        position: fixed;
+        inset: 0;
+        background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.04'/%3E%3C/svg%3E");
+        pointer-events: none;
+        z-index: 999;
+        opacity: 0.4;
+      }
+
+      /* Accent stripe */
+      .stripe {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 3px;
+        background: linear-gradient(
+          90deg,
+          var(--accent) 0%,
+          var(--accent2) 100%
+        );
+      }
+
+      header {
+        width: 100%;
+        max-width: 680px;
+        margin-bottom: 56px;
+      }
+
+      .eyebrow {
+        font-size: 10px;
+        letter-spacing: 0.25em;
+        color: var(--muted);
+        text-transform: uppercase;
+        margin-bottom: 8px;
+      }
+
+      h1 {
+        font-family: "Bebas Neue", sans-serif;
+        font-size: clamp(52px, 10vw, 88px);
+        line-height: 0.9;
+        letter-spacing: 0.02em;
+        color: var(--text);
+      }
+
+      h1 span {
+        color: var(--accent);
+      }
+
+      .subtitle {
+        margin-top: 16px;
+        font-size: 12px;
+        color: var(--muted);
+        line-height: 1.7;
+        max-width: 420px;
+      }
+
+      /* ── Drop zone ─────────────────────────────────────────────────── */
+      .drop-zone {
+        width: 100%;
+        max-width: 680px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 48px 24px;
+        text-align: center;
+        cursor: pointer;
+        transition:
+          border-color 0.2s,
+          background 0.2s;
+        position: relative;
+        background: var(--surface);
+      }
+
+      .drop-zone:hover,
+      .drop-zone.dragover {
+        border-color: var(--accent);
+        background: #151500;
+      }
+
+      .drop-zone input[type="file"] {
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+        cursor: pointer;
+        width: 100%;
+        height: 100%;
+      }
+
+      .drop-icon {
+        font-size: 36px;
+        margin-bottom: 12px;
+        display: block;
+      }
+
+      .drop-label {
+        font-size: 12px;
+        color: var(--muted);
+        line-height: 1.8;
+      }
+
+      .drop-label strong {
+        color: var(--accent);
+        font-weight: 400;
+      }
+
+      /* ── Preview ───────────────────────────────────────────────────── */
+      .preview-wrap {
+        display: none;
+        width: 100%;
+        max-width: 680px;
+        margin-top: 24px;
+        gap: 24px;
+        align-items: flex-start;
+      }
+
+      .preview-wrap.visible {
+        display: flex;
+      }
+
+      .preview-img {
+        width: 140px;
+        height: 140px;
+        object-fit: cover;
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+        flex-shrink: 0;
+      }
+
+      .preview-meta {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .file-name {
+        font-size: 11px;
+        color: var(--muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        margin-bottom: 16px;
+      }
+
+      .btn-predict {
+        background: var(--accent);
+        color: #000;
+        border: none;
+        padding: 12px 28px;
+        font-family: "Bebas Neue", sans-serif;
+        font-size: 18px;
+        letter-spacing: 0.08em;
+        cursor: pointer;
+        border-radius: var(--radius);
+        transition:
+          opacity 0.15s,
+          transform 0.1s;
+      }
+
+      .btn-predict:hover {
+        opacity: 0.88;
+        transform: translateY(-1px);
+      }
+      .btn-predict:active {
+        transform: translateY(0);
+      }
+      .btn-predict:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+      }
+
+      .btn-reset {
+        background: transparent;
+        border: 1px solid var(--border);
+        color: var(--muted);
+        padding: 10px 20px;
+        font-family: "DM Mono", monospace;
+        font-size: 11px;
+        cursor: pointer;
+        border-radius: var(--radius);
+        margin-top: 10px;
+        display: block;
+        transition:
+          border-color 0.15s,
+          color 0.15s;
+      }
+      .btn-reset:hover {
+        border-color: var(--accent2);
+        color: var(--accent2);
+      }
+
+      /* ── Loading ───────────────────────────────────────────────────── */
+      .loading {
+        display: none;
+        width: 100%;
+        max-width: 680px;
+        margin-top: 32px;
+        font-size: 11px;
+        color: var(--muted);
+        letter-spacing: 0.1em;
+        align-items: center;
+        gap: 12px;
+      }
+      .loading.visible {
+        display: flex;
+      }
+
+      .spinner {
+        width: 16px;
+        height: 16px;
+        border: 2px solid var(--border);
+        border-top-color: var(--accent);
+        border-radius: 50%;
+        animation: spin 0.7s linear infinite;
+        flex-shrink: 0;
+      }
+
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      /* ── Results ───────────────────────────────────────────────────── */
+      .results {
+        display: none;
+        width: 100%;
+        max-width: 680px;
+        margin-top: 32px;
+      }
+      .results.visible {
+        display: block;
+        animation: fadeUp 0.4s ease;
+      }
+
+      @keyframes fadeUp {
+        from {
+          opacity: 0;
+          transform: translateY(12px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      .result-header {
+        border-top: 1px solid var(--border);
+        padding-top: 24px;
+        margin-bottom: 24px;
+        display: flex;
+        align-items: baseline;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+
+      .result-label {
+        font-size: 10px;
+        letter-spacing: 0.2em;
+        color: var(--muted);
+        text-transform: uppercase;
+      }
+
+      .result-genre {
+        font-family: "Bebas Neue", sans-serif;
+        font-size: clamp(40px, 8vw, 64px);
+        color: var(--accent);
+        line-height: 1;
+        letter-spacing: 0.04em;
+      }
+
+      .result-conf {
+        font-size: 12px;
+        color: var(--muted);
+        font-style: italic;
+      }
+
+      /* Top 5 bars */
+      .bars-label {
+        font-size: 10px;
+        letter-spacing: 0.2em;
+        color: var(--muted);
+        text-transform: uppercase;
+        margin-bottom: 14px;
+      }
+
+      .bar-row {
+        display: grid;
+        grid-template-columns: 110px 1fr 52px;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 10px;
+      }
+
+      .bar-name {
+        font-size: 11px;
+        color: var(--text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .bar-track {
+        height: 4px;
+        background: var(--border);
+        border-radius: 2px;
+        overflow: hidden;
+      }
+
+      .bar-fill {
+        height: 100%;
+        border-radius: 2px;
+        background: var(--accent);
+        transition: width 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+        width: 0%;
+      }
+
+      .bar-row:first-of-type .bar-fill {
+        background: var(--accent);
+      }
+      .bar-row:not(:first-of-type) .bar-fill {
+        background: #3a3a2a;
+      }
+
+      .bar-pct {
+        font-size: 11px;
+        color: var(--muted);
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Error */
+      .error-box {
+        display: none;
+        width: 100%;
+        max-width: 680px;
+        margin-top: 24px;
+        border: 1px solid var(--accent2);
+        background: #1a0000;
+        padding: 16px 20px;
+        font-size: 12px;
+        color: var(--accent2);
+        border-radius: var(--radius);
+      }
+      .error-box.visible {
+        display: block;
+      }
+
+      /* Footer */
+      footer {
+        margin-top: auto;
+        padding-top: 64px;
+        font-size: 10px;
+        color: var(--muted);
+        letter-spacing: 0.1em;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="stripe"></div>
+
+    <header>
+      <p class="eyebrow">EfficientNet-B2 · 20 Genres · 20k Training Images</p>
+      <h1>ALBUM<br /><span>GENRE</span><br />CLASSIFIER</h1>
+      <p class="subtitle">
+        Drop an album cover. The model will predict its music genre and return a
+        confidence score across all 20 classes.
+      </p>
+    </header>
+
+    <!-- Drop zone -->
+    <div class="drop-zone" id="dropZone">
+      <input
+        type="file"
+        id="fileInput"
+        accept="image/jpeg,image/png,image/webp"
+      />
+      <span class="drop-icon">⬡</span>
+      <p class="drop-label">
+        <strong>Click to upload</strong> or drag & drop<br />
+        JPEG · PNG · WebP
+      </p>
+    </div>
+
+    <!-- Preview -->
+    <div class="preview-wrap" id="previewWrap">
+      <img class="preview-img" id="previewImg" src="" alt="Preview" />
+      <div class="preview-meta">
+        <p class="file-name" id="fileName"></p>
+        <button class="btn-predict" id="btnPredict">CLASSIFY →</button>
+        <button class="btn-reset" id="btnReset">
+          ↩ upload different image
+        </button>
+      </div>
+    </div>
+
+    <!-- Loading -->
+    <div class="loading" id="loading">
+      <div class="spinner"></div>
+      <span>RUNNING INFERENCE...</span>
+    </div>
+
+    <!-- Error -->
+    <div class="error-box" id="errorBox"></div>
+
+    <!-- Results -->
+    <div class="results" id="results">
+      <div class="result-header">
+        <div>
+          <p class="result-label">Predicted Genre</p>
+          <p class="result-genre" id="resultGenre">—</p>
+        </div>
+        <p class="result-conf" id="resultConf"></p>
+      </div>
+
+      <p class="bars-label">Top 5 Predictions</p>
+      <div id="barsContainer"></div>
+    </div>
+
+    <footer>album-genre-classifier · pytorch · fastapi</footer>
+
+    <script>
+      const dropZone = document.getElementById("dropZone");
+      const fileInput = document.getElementById("fileInput");
+      const previewWrap = document.getElementById("previewWrap");
+      const previewImg = document.getElementById("previewImg");
+      const fileName = document.getElementById("fileName");
+      const btnPredict = document.getElementById("btnPredict");
+      const btnReset = document.getElementById("btnReset");
+      const loading = document.getElementById("loading");
+      const errorBox = document.getElementById("errorBox");
+      const results = document.getElementById("results");
+      const resultGenre = document.getElementById("resultGenre");
+      const resultConf = document.getElementById("resultConf");
+      const barsContainer = document.getElementById("barsContainer");
+
+      let selectedFile = null;
+
+      // Drag & drop styling
+      dropZone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dropZone.classList.add("dragover");
+      });
+      dropZone.addEventListener("dragleave", () =>
+        dropZone.classList.remove("dragover"),
+      );
+      dropZone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropZone.classList.remove("dragover");
+        const f = e.dataTransfer.files[0];
+        if (f) handleFile(f);
+      });
+
+      fileInput.addEventListener("change", () => {
+        if (fileInput.files[0]) handleFile(fileInput.files[0]);
+      });
+
+      function handleFile(file) {
+        selectedFile = file;
+        const url = URL.createObjectURL(file);
+        previewImg.src = url;
+        fileName.textContent = file.name;
+        dropZone.style.display = "none";
+        previewWrap.classList.add("visible");
+        hideResults();
+      }
+
+      btnReset.addEventListener("click", () => {
+        selectedFile = null;
+        fileInput.value = "";
+        dropZone.style.display = "";
+        previewWrap.classList.remove("visible");
+        hideResults();
+      });
+
+      btnPredict.addEventListener("click", async () => {
+        if (!selectedFile) return;
+        hideResults();
+        loading.classList.add("visible");
+        btnPredict.disabled = true;
+        errorBox.classList.remove("visible");
+
+        try {
+          const form = new FormData();
+          form.append("file", selectedFile);
+
+          const resp = await fetch("/predict", { method: "POST", body: form });
+          const data = await resp.json();
+
+          if (!resp.ok) {
+            throw new Error(data.detail || "Prediction failed.");
+          }
+
+          showResults(data);
+        } catch (err) {
+          errorBox.textContent = `Error: ${err.message}`;
+          errorBox.classList.add("visible");
+        } finally {
+          loading.classList.remove("visible");
+          btnPredict.disabled = false;
+        }
+      });
+
+      function showResults(data) {
+        resultGenre.textContent = data.genre.toUpperCase();
+        resultConf.textContent = `${(data.confidence * 100).toFixed(1)}% confidence`;
+
+        barsContainer.innerHTML = "";
+        const maxConf = data.top5[0].confidence;
+
+        data.top5.forEach((item, i) => {
+          const pct = ((item.confidence / maxConf) * 100).toFixed(1);
+          const row = document.createElement("div");
+          row.className = "bar-row";
+          row.innerHTML = `
+        <span class="bar-name">${item.genre}</span>
+        <div class="bar-track"><div class="bar-fill" data-pct="${pct}"></div></div>
+        <span class="bar-pct">${(item.confidence * 100).toFixed(1)}%</span>
+      `;
+          barsContainer.appendChild(row);
+        });
+
+        results.classList.add("visible");
+
+        // Animate bars after paint
+        requestAnimationFrame(() => {
+          document.querySelectorAll(".bar-fill").forEach((el) => {
+            el.style.width = el.dataset.pct + "%";
+          });
+        });
+      }
+
+      function hideResults() {
+        results.classList.remove("visible");
+        errorBox.classList.remove("visible");
+      }
+    </script>
+  </body>
+</html>
