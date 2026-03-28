@@ -61,9 +61,41 @@ genre-prediction/
   - Docker Engine
   - Docker Compose (v2, via `docker compose`)
 
+## Dataset
+
+Training data comes from the Hugging Face dataset:
+
+- `eong/20k-Album-Covers-within-20-Genres`
+- Link: https://huggingface.co/datasets/eong/20k-Album-Covers-within-20-Genres
+
+Genres available in this project label mapping (`app/label_map.txt`):
+
+- Blues
+- Classical
+- Country
+- DeathMetal
+- DoomMetal
+- DrumNBass
+- Electronic
+- Folk
+- Grime
+- HeavyMetal
+- HipHop
+- Jazz
+- LoFi
+- Pop
+- PsychedelicRock
+- Punk
+- Reggae
+- Rock
+- Soul
+- Techno
+
 ## Run Locally (Without Docker)
 
 Run the API directly on your machine.
+
+Important: to run the FastAPI app, install dependencies from inside `app/` (not the root training `requirements.txt`).
 
 1. Go to the app directory:
 
