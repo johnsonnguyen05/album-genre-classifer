@@ -3,6 +3,7 @@
 A deep-learning project that predicts music genre from album cover images.
 
 This repository contains:
+
 - A training script (`train.py`) and training dependencies at the project root.
 - A FastAPI inference app in `app/`.
 - A Dockerized setup to run the API in containers.
@@ -19,6 +20,20 @@ This repository contains:
 - Docker support:
   - Compose-based run
   - Direct Docker build/run
+
+## Model Performance
+
+The current `best_model.pt` was selected by validation accuracy during training.
+
+- Best validation accuracy (`val_acc`): **0.3243**
+- Equivalent percentage: **32.43%**
+
+This value comes from the training summary:
+
+```text
+Training complete!  Best val_acc = 0.3243
+Best model saved to: /content/drive/MyDrive/album_checkpoints/best_model.pt
+```
 
 ## Project Structure
 
@@ -76,6 +91,7 @@ uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 5. Open:
+
 - App UI: http://localhost:8000
 - API docs: http://localhost:8000/docs
 
@@ -88,6 +104,7 @@ docker compose up --build
 ```
 
 Open:
+
 - App UI: http://localhost:8000
 - API docs: http://localhost:8000/docs
 
@@ -114,10 +131,12 @@ docker run --rm -p 8000:8000 --name genre-api genre-api
 ```
 
 Open:
+
 - App UI: http://localhost:8000
 - API docs: http://localhost:8000/docs
 
 Stop:
+
 - Press `Ctrl+C` in the running terminal.
 
 ## Environment Variables
@@ -140,6 +159,7 @@ In Docker Compose, these are already set in `docker-compose.yml`.
 ### `POST /predict`
 
 Accepts a multipart image file (`jpeg`, `png`, `webp`) and returns:
+
 - top predicted `genre`
 - `confidence`
 - `top5` predictions
@@ -185,5 +205,3 @@ Saved checkpoints are typically written under `checkpoints/`.
   - The app auto-selects `cuda`, then `mps`, then `cpu`.
 
 ## License
-
-Add your preferred license details here.
