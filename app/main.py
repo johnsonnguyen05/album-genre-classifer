@@ -1,196 +1,119 @@
-"""
-Album Cover Genre Classifier — FastAPI Server
-=============================================
-Loads best_model.pt and exposes a /predict endpoint
-that accepts an image upload and returns the predicted genre.
+"""Album Cover Genre Classifier — FastAPI server.
 
-Project structure:
-  app/
-  ├── main.py
-  ├── requirements.txt
-  ├── best_model.pt        ← your trained checkpoint
-  ├── label_map.txt        ← saved during training
-  └── static/
-      └── index.html
+Run from the repository root:
 
-Run with:
-  uvicorn main:app --reload --host 0.0.0.0 --port 8000
+    uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+Environment variables:
+    MODEL_PATH   checkpoint to serve (default: models/clip_vit-l14_probe.pt)
+    MAX_UPLOAD_MB  upload size limit (default: 10)
 """
+
+from __future__ import annotations
 
 import io
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated
 
-import torch
-import torch.nn as nn
-from torchvision import transforms, models
-from PIL import Image
-
-from fastapi import FastAPI, File, UploadFile, HTTPException
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
+from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel
 
-# ─────────────────────────────────────────────────────────────────────────────
-# CONFIG  — override via environment variables if needed
-# ─────────────────────────────────────────────────────────────────────────────
+APP_DIR = Path(__file__).resolve().parent
+ROOT_DIR = APP_DIR.parent
+DEFAULT_MODEL = ROOT_DIR / "models" / "clip_vit-l14_probe.pt"
+MAX_UPLOAD_BYTES = int(float(os.getenv("MAX_UPLOAD_MB", "10")) * 1024 * 1024)
 
-MODEL_PATH     = os.getenv("MODEL_PATH",     "./best_model.pt")
-LABEL_MAP_PATH = os.getenv("LABEL_MAP_PATH", "./label_map.txt")
-IMG_SIZE       = 288
-NUM_CLASSES    = 20
-DEVICE         = torch.device("cuda" if torch.cuda.is_available()
-                              else "mps" if torch.backends.mps.is_available()
-                              else "cpu")
+# Guard against decompression bombs (a 300×300 cover is ~0.1 MP).
+Image.MAX_IMAGE_PIXELS = 50_000_000
 
-# ─────────────────────────────────────────────────────────────────────────────
-# LABEL MAP
-# ─────────────────────────────────────────────────────────────────────────────
 
-FALLBACK_GENRES = [
-    "Blues", "Classical", "Country", "Electronic", "Folk",
-    "Hip-Hop", "Jazz", "Latin", "Metal", "New Age",
-    "Pop", "Punk", "R&B", "Reggae", "Rock",
-    "Soul", "Soundtrack", "Vocal", "World", "Alternative"
-]
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Tests inject a predictor before startup; otherwise load the checkpoint.
+    if getattr(app.state, "predictor", None) is None:
+        from genre_classifier import Predictor
 
-def load_label_map(path: str) -> dict:
-    if Path(path).exists():
-        label_map = {}
-        with open(path, "r") as f:
-            for line in f:
-                idx, name = line.strip().split("\t")
-                label_map[int(idx)] = name
-        print(f"✓ Label map loaded from {path}")
-        return label_map
-    print(f"  label_map.txt not found — using fallback genre list")
-    return {i: g for i, g in enumerate(FALLBACK_GENRES)}
+        path = Path(os.getenv("MODEL_PATH", DEFAULT_MODEL))
+        if not path.exists():
+            raise FileNotFoundError(f"Model checkpoint not found: {path} (set MODEL_PATH)")
+        app.state.predictor = Predictor.from_checkpoint(path)
+        app.state.model_path = str(path)
+        print(f"✓ Loaded {app.state.predictor.meta.get('name')} on {app.state.predictor.device}")
+    yield
 
-LABEL_MAP = load_label_map(LABEL_MAP_PATH)
-
-# ─────────────────────────────────────────────────────────────────────────────
-# MODEL
-# ─────────────────────────────────────────────────────────────────────────────
-
-def build_model(num_classes: int) -> nn.Module:
-    model = models.efficientnet_b2(weights=None)
-    in_features = model.classifier[1].in_features
-    model.classifier = nn.Sequential(
-        nn.Dropout(p=0.4, inplace=True),
-        nn.Linear(in_features, 512),
-        nn.SiLU(),
-        nn.Dropout(p=0.3),
-        nn.Linear(512, num_classes),
-    )
-    return model
-
-def load_model(model_path: str) -> nn.Module:
-    if not Path(model_path).exists():
-        raise FileNotFoundError(
-            f"Model not found at: {model_path}\n"
-            f"Set the MODEL_PATH environment variable or place best_model.pt "
-            f"in the same directory as main.py."
-        )
-    model = build_model(NUM_CLASSES).to(DEVICE)
-    ckpt  = torch.load(model_path, map_location=DEVICE)
-    model.load_state_dict(ckpt["model"])
-    model.eval()
-    print(f"✓ Model loaded  ({DEVICE})  |  "
-          f"epoch={ckpt.get('epoch','?')}  "
-          f"val_acc={ckpt.get('val_acc','?')}")
-    return model
-
-MODEL = load_model(MODEL_PATH)
-
-# ─────────────────────────────────────────────────────────────────────────────
-# TRANSFORM
-# ─────────────────────────────────────────────────────────────────────────────
-
-TRANSFORM = transforms.Compose([
-    transforms.Resize((IMG_SIZE, IMG_SIZE)),
-    transforms.ToTensor(),
-    transforms.Normalize(mean=[0.485, 0.456, 0.406],
-                         std =[0.229, 0.224, 0.225]),
-])
-
-# ─────────────────────────────────────────────────────────────────────────────
-# APP
-# ─────────────────────────────────────────────────────────────────────────────
 
 app = FastAPI(
     title="Album Cover Genre Classifier",
     description="Upload an album cover image and receive a predicted music genre.",
-    version="1.0.0",
+    version="2.0.0",
+    lifespan=lifespan,
 )
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST"])
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
-app.mount("/static", StaticFiles(directory="static"), name="static")
+class GenreScore(BaseModel):
+    genre: str
+    confidence: float
 
-# ─────────────────────────────────────────────────────────────────────────────
-# SCHEMAS
-# ─────────────────────────────────────────────────────────────────────────────
 
 class PredictionResponse(BaseModel):
-    genre:      str
+    genre: str
     confidence: float
-    top5:       list[dict]
-    all_scores: dict
+    top5: list[GenreScore]
+    all_scores: dict[str, float]
 
-# ─────────────────────────────────────────────────────────────────────────────
-# ROUTES
-# ─────────────────────────────────────────────────────────────────────────────
 
-@app.get("/", response_class=HTMLResponse)
+def _predictor(request: Request):
+    return request.app.state.predictor
+
+
+@app.get("/", include_in_schema=False)
 async def root():
-    with open("static/index.html", "r") as f:
-        return f.read()
+    return FileResponse(APP_DIR / "static" / "index.html")
 
 
 @app.post("/predict", response_model=PredictionResponse)
-async def predict(file: UploadFile = File(...)):
-    allowed = ("image/jpeg", "image/png", "image/webp")
-    if file.content_type not in allowed:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported file type '{file.content_type}'. Use JPEG, PNG, or WebP."
-        )
-
-    contents = await file.read()
+async def predict(request: Request, file: Annotated[UploadFile, File()]):
+    contents = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(contents) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, f"File too large (max {MAX_UPLOAD_BYTES // 2**20} MB).")
     try:
-        image = Image.open(io.BytesIO(contents)).convert("RGB")
-    except Exception:
-        raise HTTPException(status_code=400, detail="Could not decode image.")
+        # Trust the bytes, not the client-supplied content type.
+        image = Image.open(io.BytesIO(contents))
+        image.load()
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+        raise HTTPException(400, "Could not decode image. Use JPEG, PNG or WebP.") from None
 
-    tensor = TRANSFORM(image).unsqueeze(0).to(DEVICE)
-    with torch.no_grad():
-        logits = MODEL(tensor)
-        probs  = torch.softmax(logits, dim=1).squeeze()
-
-    scores = sorted(
-        [(LABEL_MAP[i], round(probs[i].item(), 4)) for i in range(len(LABEL_MAP))],
-        key=lambda x: x[1], reverse=True
-    )
-
+    scores = await run_in_threadpool(_predictor(request).predict, image.convert("RGB"))
+    scores = [(g, round(c, 4)) for g, c in scores]
     return PredictionResponse(
-        genre      = scores[0][0],
-        confidence = scores[0][1],
-        top5       = [{"genre": g, "confidence": c} for g, c in scores[:5]],
-        all_scores = {g: c for g, c in scores},
+        genre=scores[0][0],
+        confidence=scores[0][1],
+        top5=[GenreScore(genre=g, confidence=c) for g, c in scores[:5]],
+        all_scores=dict(scores),
     )
 
 
 @app.get("/health")
-async def health():
-    return {"status": "ok", "device": str(DEVICE), "model_path": MODEL_PATH}
+async def health(request: Request):
+    p = _predictor(request)
+    return {"status": "ok", "device": str(p.device), "model": p.meta.get("name")}
+
+
+@app.get("/model")
+async def model_info(request: Request):
+    """Metadata of the served model, including its held-out test accuracy."""
+    meta = _predictor(request).meta
+    keys = ("name", "arch", "backbone", "val_top1", "test_top1", "test_top5")
+    return {k: meta[k] for k in keys if k in meta} | {"num_classes": len(meta["label_names"])}
 
 
 @app.get("/genres")
-async def genres():
-    return {"genres": list(LABEL_MAP.values())}
+async def genres(request: Request):
+    return {"genres": _predictor(request).label_names}

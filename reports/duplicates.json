@@ -1,0 +1,47 @@
+{
+  "backbone": "vit-l14",
+  "threshold": 0.9,
+  "n_test": 3000,
+  "n_test_with_neighbour_ge_0.9": 668,
+  "n_test_with_neighbour_ge_0.95": 460,
+  "n_test_with_neighbour_ge_0.97": 332,
+  "n_test_with_neighbour_ge_0.99": 230,
+  "dup_same_label": 381,
+  "dup_diff_label": 287,
+  "test_top1_deduplicated": {
+    "clip_vit-b16_logreg": {
+      "all": 0.498,
+      "deduplicated": 0.491852487135506
+    },
+    "clip_vit-b16_mlp": {
+      "all": 0.49266666666666664,
+      "deduplicated": 0.49313893653516294
+    },
+    "clip_vit-b16_zeroshot": {
+      "all": 0.3313333333333333,
+      "deduplicated": 0.33361921097770153
+    },
+    "clip_vit-l14_logreg": {
+      "all": 0.5806666666666667,
+      "deduplicated": 0.5849056603773585
+    },
+    "clip_vit-l14_mlp": {
+      "all": 0.588,
+      "deduplicated": 0.5973413379073756
+    },
+    "clip_vit-l14_zeroshot": {
+      "all": 0.362,
+      "deduplicated": 0.3602058319039451
+    },
+    "efficientnet_b2": {
+      "all": 0.31066666666666665,
+      "deduplicated": 0.2993138936535163
+    }
+  },
+  "exact_duplicates": {
+    "n_images": 20000,
+    "n_unique": 19226,
+    "n_redundant_copies": 774,
+    "n_images_in_conflicting_label_groups": 1416
+  }
+}

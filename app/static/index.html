@@ -359,10 +359,10 @@
         width: 0%;
       }
 
-      .bar-row:first-of-type .bar-fill {
+      #barsContainer .bar-row:first-of-type .bar-fill {
         background: var(--accent);
       }
-      .bar-row:not(:first-of-type) .bar-fill {
+      #barsContainer .bar-row:not(:first-of-type) .bar-fill {
         background: #3a3a2a;
       }
 
@@ -371,6 +371,31 @@
         color: var(--muted);
         text-align: right;
         font-variant-numeric: tabular-nums;
+      }
+
+      .all-scores {
+        margin-top: 24px;
+      }
+      .all-scores summary {
+        font-size: 10px;
+        letter-spacing: 0.2em;
+        color: var(--muted);
+        text-transform: uppercase;
+        cursor: pointer;
+        margin-bottom: 14px;
+      }
+      .all-scores summary:hover {
+        color: var(--text);
+      }
+      .all-scores .bar-row .bar-fill {
+        background: #3a3a2a;
+      }
+
+      .note {
+        margin-top: 20px;
+        font-size: 11px;
+        color: var(--muted);
+        line-height: 1.7;
       }
 
       /* Error */
@@ -404,11 +429,15 @@
     <div class="stripe"></div>
 
     <header>
-      <p class="eyebrow">EfficientNet-B2 · 20 Genres · 20k Training Images</p>
+      <p class="eyebrow" id="eyebrow">20 Genres · 20k Album Covers</p>
       <h1>ALBUM<br /><span>GENRE</span><br />CLASSIFIER</h1>
       <p class="subtitle">
         Drop an album cover. The model will predict its music genre and return a
         confidence score across all 20 classes.
+      </p>
+      <p class="note">
+        Covers carry only a partial signal about genre, so treat the top-5 list as
+        the real answer rather than the single top pick.
       </p>
     </header>
 
@@ -459,6 +488,11 @@
 
       <p class="bars-label">Top 5 Predictions</p>
       <div id="barsContainer"></div>
+
+      <details class="all-scores">
+        <summary>All 20 genres</summary>
+        <div id="allContainer"></div>
+      </details>
     </div>
 
     <footer>album-genre-classifier · pytorch · fastapi</footer>
@@ -477,6 +511,19 @@
       const resultGenre = document.getElementById("resultGenre");
       const resultConf = document.getElementById("resultConf");
       const barsContainer = document.getElementById("barsContainer");
+      const allContainer = document.getElementById("allContainer");
+
+      // Show which model is being served and its held-out test accuracy.
+      fetch("/model")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((m) => {
+          if (!m || !m.name) return;
+          const acc = m.test_top1 != null
+            ? ` · ${(m.test_top1 * 100).toFixed(1)}% top-1 / ${(m.test_top5 * 100).toFixed(1)}% top-5 on held-out test`
+            : "";
+          document.getElementById("eyebrow").textContent = `${m.name} · ${m.num_classes} Genres${acc}`;
+        })
+        .catch(() => {});
 
       let selectedFile = null;
 
@@ -549,20 +596,13 @@
         resultGenre.textContent = data.genre.toUpperCase();
         resultConf.textContent = `${(data.confidence * 100).toFixed(1)}% confidence`;
 
-        barsContainer.innerHTML = "";
         const maxConf = data.top5[0].confidence;
-
-        data.top5.forEach((item, i) => {
-          const pct = ((item.confidence / maxConf) * 100).toFixed(1);
-          const row = document.createElement("div");
-          row.className = "bar-row";
-          row.innerHTML = `
-        <span class="bar-name">${item.genre}</span>
-        <div class="bar-track"><div class="bar-fill" data-pct="${pct}"></div></div>
-        <span class="bar-pct">${(item.confidence * 100).toFixed(1)}%</span>
-      `;
-          barsContainer.appendChild(row);
-        });
+        renderBars(barsContainer, data.top5, maxConf);
+        renderBars(
+          allContainer,
+          Object.entries(data.all_scores).map(([genre, confidence]) => ({ genre, confidence })),
+          maxConf,
+        );
 
         results.classList.add("visible");
 
@@ -572,6 +612,28 @@
             el.style.width = el.dataset.pct + "%";
           });
         });
+      }
+
+      function renderBars(container, items, maxConf) {
+        container.replaceChildren();
+        for (const item of items) {
+          const row = document.createElement("div");
+          row.className = "bar-row";
+          const name = document.createElement("span");
+          name.className = "bar-name";
+          name.textContent = item.genre;
+          const track = document.createElement("div");
+          track.className = "bar-track";
+          const fill = document.createElement("div");
+          fill.className = "bar-fill";
+          fill.dataset.pct = ((item.confidence / maxConf) * 100).toFixed(1);
+          track.appendChild(fill);
+          const pct = document.createElement("span");
+          pct.className = "bar-pct";
+          pct.textContent = `${(item.confidence * 100).toFixed(1)}%`;
+          row.append(name, track, pct);
+          container.appendChild(row);
+        }
       }
 
       function hideResults() {
