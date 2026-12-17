@@ -223,3 +223,10 @@ pytest -q
 - **Deduplicate before splitting**, so the test set has no near-copies of training images.
 - **Fine-tune CLIP end to end** (or with LoRA) instead of only training a head on top.
 - **Try newer backbones** (SigLIP, EVA-CLIP) under the same probe protocol.
+
+## License
+
+The code is released under the [MIT License](LICENSE). The album covers in the
+training dataset belong to their respective rights holders and are not covered by
+this license. The dataset is downloaded from Hugging Face at run time and is not
+redistributed here.
