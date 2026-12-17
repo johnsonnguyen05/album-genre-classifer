@@ -55,3 +55,31 @@ jobs:
       - name: Container logs
         if: always()
         run: docker logs api || true
+
+  deploy-space:
+    # Publish the in-browser demo after a change has passed CI on main.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, docker]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-space
+      cancel-in-progress: false
+    environment:
+      name: huggingface-space
+      url: https://huggingface.co/spaces/johnsonnguyen78/album-genre-classifier
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: pip install "huggingface_hub>=0.24"
+      - name: Sync Hugging Face Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::error::Add an HF_TOKEN repository secret with write access to the Space."
+            exit 1
+          fi
+          python scripts/sync_space.py --message "Sync from GitHub ${GITHUB_SHA::7}"

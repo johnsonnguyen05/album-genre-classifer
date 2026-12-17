@@ -162,13 +162,15 @@ multi-threaded WebAssembly (8 s without cross-origin isolation).
 │   ├── check_duplicates.py   # leakage / duplicate analysis
 │   ├── make_report.py        # builds reports/RESULTS.md
 │   ├── export_web.py         # exports the head for the in-browser demo
-│   └── eval_onnx.py          # accuracy of the quantized browser encoder
+│   ├── eval_onnx.py          # accuracy of the quantized browser encoder
+│   └── sync_space.py         # publishes the demo to its Hugging Face Space
 ├── models/
 │   ├── clip_vit-l14_probe.pt         # served model (head only)
 │   ├── clip_vit-b16_probe.pt         # smaller, ~3.6× faster alternative
 │   └── efficientnet_b2_baseline.pt   # original fine-tuned CNN
 ├── reports/                  # metrics JSON + confusion matrices per model, RESULTS.md
 ├── app/                      # FastAPI server + web UI (also runs standalone in a browser)
+├── space/README.md           # Hugging Face Space card and config for the demo
 ├── tests/                    # pytest suite (no network or real weights needed)
 ├── Dockerfile, docker-compose.yml
 └── .github/workflows/ci.yml  # lint, tests, Docker build + smoke test
@@ -248,6 +250,13 @@ python scripts/export_web.py models/clip_vit-l14_probe.pt \
 
 To try the in-browser mode locally, serve `app/static/` with any static file server,
 for example `python -m http.server -d app/static`.
+
+**Deploying the demo.** After CI passes on `main`, the `deploy-space` job runs
+`scripts/sync_space.py`. It uploads the page, the exported head and `space/README.md`
+(the Space's config) to the Hugging Face Space, and only when something actually
+changed. It needs a repository secret, `HF_TOKEN`, holding a Hugging Face token
+with write access to the Space. To preview without uploading, run
+`python scripts/sync_space.py --dry-run`.
 
 The dataset ([`eong/20k-Album-Covers-within-20-Genres`](https://huggingface.co/datasets/eong/20k-Album-Covers-within-20-Genres),
 about 240 MB, 1,000 covers per genre, from a
