@@ -3,643 +3,645 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Album Genre Classifier</title>
+    <title>Guess the genre from the cover</title>
+    <meta
+      name="description"
+      content="Upload an album cover and see how a model ranks 20 music genres by how well the artwork fits."
+    />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Mono:ital,wght@0,300;0,400;1,300&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap"
       rel="stylesheet"
     />
     <style>
       :root {
-        --bg: #0a0a0a;
-        --surface: #111;
-        --border: #222;
-        --accent: #e8ff47;
-        --accent2: #ff4f4f;
-        --text: #f0f0f0;
-        --muted: #555;
-        --radius: 2px;
+        --shelf: #d6dad3;
+        --card: #f4f5f0;
+        --ink: #1e2b45;
+        --ink-soft: #4f596b;
+        --sticker: #ff5c8a;
+        --bin: #9aa39a;
+
+        --tab-rest: 188px; /* the longest genre name clears the bin front */
+        --bin-front: 44px;
       }
 
       *,
       *::before,
       *::after {
         box-sizing: border-box;
-        margin: 0;
-        padding: 0;
+      }
+
+      html {
+        background: var(--shelf);
+        color: var(--ink);
+        font-family: "Archivo", system-ui, sans-serif;
+        font-size: 17px;
+        line-height: 1.5;
+        -webkit-text-size-adjust: 100%;
       }
 
       body {
-        background: var(--bg);
-        color: var(--text);
-        font-family: "DM Mono", monospace;
-        min-height: 100vh;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        padding: 48px 24px 80px;
-        position: relative;
-        overflow-x: hidden;
+        margin: 0;
       }
 
-      /* Noise grain overlay */
-      body::before {
-        content: "";
-        position: fixed;
-        inset: 0;
-        background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.04'/%3E%3C/svg%3E");
-        pointer-events: none;
-        z-index: 999;
-        opacity: 0.4;
+      a {
+        color: inherit;
+        text-underline-offset: 0.18em;
       }
 
-      /* Accent stripe */
-      .stripe {
-        position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
-        height: 3px;
-        background: linear-gradient(
-          90deg,
-          var(--accent) 0%,
-          var(--accent2) 100%
-        );
+      :focus-visible {
+        outline: 3px solid var(--sticker);
+        outline-offset: 3px;
       }
 
-      header {
-        width: 100%;
-        max-width: 680px;
-        margin-bottom: 56px;
+      .page {
+        max-width: 72rem;
+        margin: 0 auto;
+        padding: 4rem 2rem 3rem;
       }
 
-      .eyebrow {
-        font-size: 10px;
-        letter-spacing: 0.25em;
-        color: var(--muted);
-        text-transform: uppercase;
-        margin-bottom: 8px;
-      }
+      /* Intro ------------------------------------------------------------ */
 
       h1 {
-        font-family: "Bebas Neue", sans-serif;
-        font-size: clamp(52px, 10vw, 88px);
-        line-height: 0.9;
-        letter-spacing: 0.02em;
-        color: var(--text);
-      }
-
-      h1 span {
-        color: var(--accent);
-      }
-
-      .subtitle {
-        margin-top: 16px;
-        font-size: 12px;
-        color: var(--muted);
-        line-height: 1.7;
-        max-width: 420px;
-      }
-
-      /* ── Drop zone ─────────────────────────────────────────────────── */
-      .drop-zone {
-        width: 100%;
-        max-width: 680px;
-        border: 1px solid var(--border);
-        border-radius: var(--radius);
-        padding: 48px 24px;
-        text-align: center;
-        cursor: pointer;
-        transition:
-          border-color 0.2s,
-          background 0.2s;
-        position: relative;
-        background: var(--surface);
-      }
-
-      .drop-zone:hover,
-      .drop-zone.dragover {
-        border-color: var(--accent);
-        background: #151500;
-      }
-
-      .drop-zone input[type="file"] {
-        position: absolute;
-        inset: 0;
-        opacity: 0;
-        cursor: pointer;
-        width: 100%;
-        height: 100%;
-      }
-
-      .drop-icon {
-        font-size: 36px;
-        margin-bottom: 12px;
-        display: block;
-      }
-
-      .drop-label {
-        font-size: 12px;
-        color: var(--muted);
-        line-height: 1.8;
-      }
-
-      .drop-label strong {
-        color: var(--accent);
-        font-weight: 400;
-      }
-
-      /* ── Preview ───────────────────────────────────────────────────── */
-      .preview-wrap {
-        display: none;
-        width: 100%;
-        max-width: 680px;
-        margin-top: 24px;
-        gap: 24px;
-        align-items: flex-start;
-      }
-
-      .preview-wrap.visible {
-        display: flex;
-      }
-
-      .preview-img {
-        width: 140px;
-        height: 140px;
-        object-fit: cover;
-        border-radius: var(--radius);
-        border: 1px solid var(--border);
-        flex-shrink: 0;
-      }
-
-      .preview-meta {
-        flex: 1;
-        min-width: 0;
-      }
-
-      .file-name {
-        font-size: 11px;
-        color: var(--muted);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        margin-bottom: 16px;
-      }
-
-      .btn-predict {
-        background: var(--accent);
-        color: #000;
-        border: none;
-        padding: 12px 28px;
-        font-family: "Bebas Neue", sans-serif;
-        font-size: 18px;
-        letter-spacing: 0.08em;
-        cursor: pointer;
-        border-radius: var(--radius);
-        transition:
-          opacity 0.15s,
-          transform 0.1s;
-      }
-
-      .btn-predict:hover {
-        opacity: 0.88;
-        transform: translateY(-1px);
-      }
-      .btn-predict:active {
-        transform: translateY(0);
-      }
-      .btn-predict:disabled {
-        opacity: 0.4;
-        cursor: not-allowed;
-      }
-
-      .btn-reset {
-        background: transparent;
-        border: 1px solid var(--border);
-        color: var(--muted);
-        padding: 10px 20px;
-        font-family: "DM Mono", monospace;
-        font-size: 11px;
-        cursor: pointer;
-        border-radius: var(--radius);
-        margin-top: 10px;
-        display: block;
-        transition:
-          border-color 0.15s,
-          color 0.15s;
-      }
-      .btn-reset:hover {
-        border-color: var(--accent2);
-        color: var(--accent2);
-      }
-
-      /* ── Loading ───────────────────────────────────────────────────── */
-      .loading {
-        display: none;
-        width: 100%;
-        max-width: 680px;
-        margin-top: 32px;
-        font-size: 11px;
-        color: var(--muted);
-        letter-spacing: 0.1em;
-        align-items: center;
-        gap: 12px;
-      }
-      .loading.visible {
-        display: flex;
-      }
-
-      .spinner {
-        width: 16px;
-        height: 16px;
-        border: 2px solid var(--border);
-        border-top-color: var(--accent);
-        border-radius: 50%;
-        animation: spin 0.7s linear infinite;
-        flex-shrink: 0;
-      }
-
-      @keyframes spin {
-        to {
-          transform: rotate(360deg);
-        }
-      }
-
-      /* ── Results ───────────────────────────────────────────────────── */
-      .results {
-        display: none;
-        width: 100%;
-        max-width: 680px;
-        margin-top: 32px;
-      }
-      .results.visible {
-        display: block;
-        animation: fadeUp 0.4s ease;
-      }
-
-      @keyframes fadeUp {
-        from {
-          opacity: 0;
-          transform: translateY(12px);
-        }
-        to {
-          opacity: 1;
-          transform: translateY(0);
-        }
-      }
-
-      .result-header {
-        border-top: 1px solid var(--border);
-        padding-top: 24px;
-        margin-bottom: 24px;
-        display: flex;
-        align-items: baseline;
-        gap: 16px;
-        flex-wrap: wrap;
-      }
-
-      .result-label {
-        font-size: 10px;
-        letter-spacing: 0.2em;
-        color: var(--muted);
-        text-transform: uppercase;
-      }
-
-      .result-genre {
-        font-family: "Bebas Neue", sans-serif;
-        font-size: clamp(40px, 8vw, 64px);
-        color: var(--accent);
+        margin: 0;
+        max-width: 14ch;
+        font-size: clamp(2.4rem, 6vw, 4.25rem);
+        font-stretch: 125%;
+        font-weight: 800;
         line-height: 1;
-        letter-spacing: 0.04em;
+        letter-spacing: -0.01em;
       }
 
-      .result-conf {
-        font-size: 12px;
-        color: var(--muted);
-        font-style: italic;
+      .lede {
+        margin: 1.25rem 0 0;
+        max-width: 34em;
+        color: var(--ink-soft);
       }
 
-      /* Top 5 bars */
-      .bars-label {
-        font-size: 10px;
-        letter-spacing: 0.2em;
-        color: var(--muted);
-        text-transform: uppercase;
-        margin-bottom: 14px;
-      }
+      /* Cover + verdict ---------------------------------------------------- */
 
-      .bar-row {
+      .reading {
         display: grid;
-        grid-template-columns: 110px 1fr 52px;
-        align-items: center;
-        gap: 12px;
-        margin-bottom: 10px;
+        grid-template-columns: 13.5rem minmax(0, 1fr);
+        column-gap: 2.25rem;
+        margin-top: 3.5rem;
       }
 
-      .bar-name {
-        font-size: 11px;
-        color: var(--text);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-
-      .bar-track {
-        height: 4px;
-        background: var(--border);
-        border-radius: 2px;
+      .slot {
+        grid-row: span 2;
+        position: relative;
+        aspect-ratio: 1;
+        background: var(--card);
+        border: 1.5px solid var(--ink);
+        display: grid;
+        place-items: center;
         overflow: hidden;
       }
 
-      .bar-fill {
+      .slot img {
+        width: 100%;
         height: 100%;
-        border-radius: 2px;
-        background: var(--accent);
-        transition: width 0.6s cubic-bezier(0.16, 1, 0.3, 1);
-        width: 0%;
+        object-fit: cover;
+        display: block;
       }
 
-      #barsContainer .bar-row:first-of-type .bar-fill {
-        background: var(--accent);
-      }
-      #barsContainer .bar-row:not(:first-of-type) .bar-fill {
-        background: #3a3a2a;
+      .slot-empty {
+        color: var(--ink-soft);
+        font-size: 0.875rem;
+        padding: 1rem;
+        text-align: center;
       }
 
-      .bar-pct {
-        font-size: 11px;
-        color: var(--muted);
-        text-align: right;
+      body.dragging .slot {
+        border-style: dashed;
+        border-width: 2px;
+      }
+
+      .verdict {
+        align-self: end;
+      }
+
+      .verdict-lead {
+        margin: 0;
+        color: var(--ink-soft);
+      }
+
+      .verdict-genre {
+        margin: 0.1rem 0 0;
+        font-size: clamp(2.6rem, 7vw, 5rem);
+        font-stretch: 125%;
+        font-weight: 800;
+        line-height: 1;
+        letter-spacing: -0.01em;
+        overflow-wrap: anywhere;
+      }
+
+      .verdict-rest {
+        margin: 0.6rem 0 0;
         font-variant-numeric: tabular-nums;
       }
 
-      .all-scores {
-        margin-top: 24px;
+      .error {
+        margin: 0.75rem 0 0;
+        max-width: 34em;
+        padding: 0.5rem 0 0.5rem 0.9rem;
+        border-left: 4px solid var(--sticker);
       }
-      .all-scores summary {
-        font-size: 10px;
-        letter-spacing: 0.2em;
-        color: var(--muted);
-        text-transform: uppercase;
+
+      .actions {
+        align-self: end;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem 1rem;
+        margin-top: 1.5rem;
+      }
+
+      .choose {
+        font: inherit;
+        font-weight: 700;
+        font-stretch: 100%;
+        color: var(--card);
+        background: var(--ink);
+        border: 0;
+        border-radius: 6px;
+        padding: 0.7rem 1.25rem;
         cursor: pointer;
-        margin-bottom: 14px;
-      }
-      .all-scores summary:hover {
-        color: var(--text);
-      }
-      .all-scores .bar-row .bar-fill {
-        background: #3a3a2a;
       }
 
-      .note {
-        margin-top: 20px;
-        font-size: 11px;
-        color: var(--muted);
-        line-height: 1.7;
+      .choose:hover {
+        background: #2d3d5e;
       }
 
-      /* Error */
-      .error-box {
+      .choose:disabled {
+        cursor: progress;
+        opacity: 0.7;
+      }
+
+      .hint {
+        color: var(--ink-soft);
+        font-size: 0.875rem;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      /* The bin: one divider tab per genre, alphabetical ------------------- */
+
+      .bin {
+        position: relative;
+        margin-top: 2.5rem;
+      }
+
+      .tabs {
+        list-style: none;
+        margin: 0;
+        padding: 0 0.75rem;
+        display: grid;
+        grid-template-columns: repeat(20, minmax(0, 1fr));
+        grid-template-rows: 21rem;
+        align-items: end;
+        gap: 0.4rem;
+      }
+
+      .tab {
+        --p: 0;
+        position: relative;
+        height: calc(var(--tab-rest) + var(--p) * (100% - var(--tab-rest)));
+        background: var(--card);
+        border: 1.5px solid var(--ink);
+        border-bottom: 0;
+        border-radius: 9px 9px 0 0;
+        padding-top: 2.1rem;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        transition: height 500ms cubic-bezier(0.2, 0.75, 0.25, 1);
+      }
+
+      .tab-name {
+        writing-mode: vertical-rl;
+        font-stretch: 62%;
+        font-weight: 600;
+        font-size: 0.95rem;
+        line-height: 1;
+        white-space: nowrap;
+      }
+
+      .tabs.empty .tab-name {
+        color: var(--ink-soft);
+      }
+
+      .tab-pct {
+        position: absolute;
+        top: 0.55rem;
+        left: 0;
+        right: 0;
+        text-align: center;
+        font-size: 0.8rem;
+        font-weight: 600;
+        font-stretch: 75%;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* The top genre wears a price-gun sticker. */
+      .tab.top .tab-pct {
+        top: -1.3rem;
+        left: 50%;
+        right: auto;
+        width: 3.1rem;
+        height: 3.1rem;
+        margin-left: -1.55rem;
+        display: grid;
+        place-items: center;
+        background: var(--sticker);
+        border-radius: 50%;
+        font-size: 0.9rem;
+        font-weight: 800;
+        transform: rotate(-9deg);
+      }
+
+      /* Front of the bin, which the tabs stand behind. */
+      .bin::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: var(--bin-front);
+        background: var(--bin);
+        border-radius: 3px;
+      }
+
+      .bin-key {
+        margin: 0.6rem 0 0;
+        max-width: 42em;
+        color: var(--ink-soft);
+        font-size: 0.875rem;
+      }
+
+      .key-narrow {
         display: none;
-        width: 100%;
-        max-width: 680px;
-        margin-top: 24px;
-        border: 1px solid var(--accent2);
-        background: #1a0000;
-        padding: 16px 20px;
-        font-size: 12px;
-        color: var(--accent2);
-        border-radius: var(--radius);
-      }
-      .error-box.visible {
-        display: block;
       }
 
-      /* Footer */
-      footer {
-        margin-top: auto;
-        padding-top: 64px;
-        font-size: 10px;
-        color: var(--muted);
-        letter-spacing: 0.1em;
+      /* Notes ------------------------------------------------------------- */
+
+      .notes {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 0.75rem 2rem;
+        margin-top: 2.5rem;
+        padding-top: 1.25rem;
+        border-top: 1.5px solid var(--bin);
+        font-size: 0.875rem;
+        color: var(--ink-soft);
+      }
+
+      .notes p {
+        margin: 0;
+        max-width: 42em;
+      }
+
+      .links {
+        display: flex;
+        gap: 1.25rem;
+      }
+
+      .links a {
+        color: var(--ink);
+      }
+
+      /* Narrow screens: the bin turns on its side ------------------------- */
+
+      @media (max-width: 640px) {
+        .page {
+          padding: 2.5rem 1.25rem 2rem;
+        }
+
+        .reading {
+          grid-template-columns: 8.5rem minmax(0, 1fr);
+          column-gap: 1.25rem;
+          margin-top: 2.25rem;
+        }
+
+        .slot {
+          grid-row: auto;
+        }
+
+        .verdict-genre {
+          font-size: 2.1rem;
+        }
+
+        .actions {
+          grid-column: 1 / -1;
+        }
+
+        .hint,
+        .key-wide {
+          display: none;
+        }
+
+        .key-narrow {
+          display: inline;
+        }
+
+        .bin {
+          margin-top: 2rem;
+          padding-left: 0.9rem;
+        }
+
+        .bin::after {
+          top: 0;
+          right: auto;
+          width: 0.9rem;
+          height: auto;
+        }
+
+        .tabs {
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-rows: none;
+          grid-auto-rows: 2.35rem;
+          justify-items: start;
+          gap: 0.3rem;
+          padding: 0;
+        }
+
+        .tab {
+          --tab-rest: 9.5rem;
+          order: var(--rank, 0);
+          height: 100%;
+          width: calc(var(--tab-rest) + var(--p) * (100% - var(--tab-rest)));
+          border: 1.5px solid var(--ink);
+          border-left: 0;
+          border-radius: 0 9px 9px 0;
+          padding: 0 0.7rem;
+          flex-direction: row;
+          justify-content: space-between;
+          align-items: center;
+          gap: 0.5rem;
+          transition-property: width;
+        }
+
+        .tab-name {
+          order: -1;
+          writing-mode: horizontal-tb;
+          font-stretch: 75%;
+        }
+
+        .tab-pct,
+        .tab.top .tab-pct {
+          position: static;
+          width: auto;
+          height: auto;
+          margin: 0;
+          transform: none;
+          background: none;
+          font-size: 0.85rem;
+        }
+
+        .tab.top .tab-pct {
+          background: var(--sticker);
+          border-radius: 999px;
+          padding: 0.1rem 0.5rem;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .tab {
+          transition: none;
+        }
       }
     </style>
   </head>
   <body>
-    <div class="stripe"></div>
+    <main class="page">
+      <header>
+        <h1>Guess the genre from the cover</h1>
+        <p class="lede">
+          Upload an album cover. A model trained on 20,000 covers ranks 20
+          genres by how well the artwork fits.
+        </p>
+      </header>
 
-    <header>
-      <p class="eyebrow" id="eyebrow">20 Genres · 20k Album Covers</p>
-      <h1>ALBUM<br /><span>GENRE</span><br />CLASSIFIER</h1>
-      <p class="subtitle">
-        Drop an album cover. The model will predict its music genre and return a
-        confidence score across all 20 classes.
-      </p>
-      <p class="note">
-        Covers carry only a partial signal about genre, so treat the top-5 list as
-        the real answer rather than the single top pick.
-      </p>
-    </header>
-
-    <!-- Drop zone -->
-    <div class="drop-zone" id="dropZone">
-      <input
-        type="file"
-        id="fileInput"
-        accept="image/jpeg,image/png,image/webp"
-      />
-      <span class="drop-icon">⬡</span>
-      <p class="drop-label">
-        <strong>Click to upload</strong> or drag & drop<br />
-        JPEG · PNG · WebP
-      </p>
-    </div>
-
-    <!-- Preview -->
-    <div class="preview-wrap" id="previewWrap">
-      <img class="preview-img" id="previewImg" src="" alt="Preview" />
-      <div class="preview-meta">
-        <p class="file-name" id="fileName"></p>
-        <button class="btn-predict" id="btnPredict">CLASSIFY →</button>
-        <button class="btn-reset" id="btnReset">
-          ↩ upload different image
-        </button>
-      </div>
-    </div>
-
-    <!-- Loading -->
-    <div class="loading" id="loading">
-      <div class="spinner"></div>
-      <span>RUNNING INFERENCE...</span>
-    </div>
-
-    <!-- Error -->
-    <div class="error-box" id="errorBox"></div>
-
-    <!-- Results -->
-    <div class="results" id="results">
-      <div class="result-header">
-        <div>
-          <p class="result-label">Predicted Genre</p>
-          <p class="result-genre" id="resultGenre">—</p>
+      <section class="reading" aria-label="Your cover">
+        <div class="slot">
+          <img id="coverImg" alt="The cover you uploaded" hidden />
+          <span class="slot-empty" id="slotEmpty">No cover yet</span>
         </div>
-        <p class="result-conf" id="resultConf"></p>
-      </div>
 
-      <p class="bars-label">Top 5 Predictions</p>
-      <div id="barsContainer"></div>
+        <div class="verdict">
+          <div aria-live="polite">
+            <p class="verdict-lead" id="lead">Choose a cover to see its genre.</p>
+            <p class="verdict-genre" id="genre" hidden></p>
+            <p class="verdict-rest" id="rest" hidden></p>
+          </div>
+          <p class="error" id="error" role="alert" hidden></p>
+        </div>
 
-      <details class="all-scores">
-        <summary>All 20 genres</summary>
-        <div id="allContainer"></div>
-      </details>
-    </div>
+        <div class="actions">
+          <button class="choose" id="choose" type="button">Choose a cover</button>
+          <span class="hint">or drop one anywhere on the page</span>
+          <input
+            id="file"
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            hidden
+          />
+        </div>
+      </section>
 
-    <footer>album-genre-classifier · pytorch · fastapi</footer>
+      <section class="bin" aria-labelledby="binKey">
+        <ol class="tabs empty" id="tabs"></ol>
+      </section>
+      <p class="bin-key" id="binKey">
+        <span class="key-wide">
+          All 20 genres in alphabetical order, like a record shop bin. The
+          taller the divider, the more the cover looks like that genre.
+        </span>
+        <span class="key-narrow">
+          All 20 genres, most likely first. The longer the divider, the more
+          the cover looks like that genre.
+        </span>
+      </p>
+
+      <footer class="notes">
+        <p id="accuracy" hidden></p>
+        <p class="links">
+          <a href="/model">Model details</a>
+          <a href="/docs">API documentation</a>
+        </p>
+      </footer>
+    </main>
 
     <script>
-      const dropZone = document.getElementById("dropZone");
-      const fileInput = document.getElementById("fileInput");
-      const previewWrap = document.getElementById("previewWrap");
-      const previewImg = document.getElementById("previewImg");
-      const fileName = document.getElementById("fileName");
-      const btnPredict = document.getElementById("btnPredict");
-      const btnReset = document.getElementById("btnReset");
-      const loading = document.getElementById("loading");
-      const errorBox = document.getElementById("errorBox");
-      const results = document.getElementById("results");
-      const resultGenre = document.getElementById("resultGenre");
-      const resultConf = document.getElementById("resultConf");
-      const barsContainer = document.getElementById("barsContainer");
-      const allContainer = document.getElementById("allContainer");
+      const $ = (id) => document.getElementById(id);
+      const tabsEl = $("tabs");
+      const fileInput = $("file");
+      const chooseBtn = $("choose");
+      const tabs = new Map(); // raw genre name -> { li, pct, label }
+      let previewUrl = null;
 
-      // Show which model is being served and its held-out test accuracy.
-      fetch("/model")
-        .then((r) => (r.ok ? r.json() : null))
-        .then((m) => {
-          if (!m || !m.name) return;
-          const acc = m.test_top1 != null
-            ? ` · ${(m.test_top1 * 100).toFixed(1)}% top-1 / ${(m.test_top5 * 100).toFixed(1)}% top-5 on held-out test`
-            : "";
-          document.getElementById("eyebrow").textContent = `${m.name} · ${m.num_classes} Genres${acc}`;
-        })
-        .catch(() => {});
+      const SPECIAL = { DrumNBass: "Drum & Bass", LoFi: "Lo-Fi" };
+      const pretty = (g) => SPECIAL[g] || g.replace(/(?<!^)(?=[A-Z])/g, " ");
+      const percent = (p) => (p < 0.005 ? "<1%" : `${Math.round(p * 100)}%`);
 
-      let selectedFile = null;
-
-      // Drag & drop styling
-      dropZone.addEventListener("dragover", (e) => {
-        e.preventDefault();
-        dropZone.classList.add("dragover");
-      });
-      dropZone.addEventListener("dragleave", () =>
-        dropZone.classList.remove("dragover"),
-      );
-      dropZone.addEventListener("drop", (e) => {
-        e.preventDefault();
-        dropZone.classList.remove("dragover");
-        const f = e.dataTransfer.files[0];
-        if (f) handleFile(f);
-      });
-
-      fileInput.addEventListener("change", () => {
-        if (fileInput.files[0]) handleFile(fileInput.files[0]);
-      });
-
-      function handleFile(file) {
-        selectedFile = file;
-        const url = URL.createObjectURL(file);
-        previewImg.src = url;
-        fileName.textContent = file.name;
-        dropZone.style.display = "none";
-        previewWrap.classList.add("visible");
-        hideResults();
+      // "3 in 5": the simplest fraction (denominator up to 10) closest to p.
+      function inWords(p) {
+        let best = [1, 1];
+        for (let d = 1; d <= 10; d++) {
+          const n = Math.round(p * d);
+          if (Math.abs(n / d - p) < Math.abs(best[0] / best[1] - p) - 1e-9) best = [n, d];
+        }
+        return `${best[0]} in ${best[1]}`;
       }
 
-      btnReset.addEventListener("click", () => {
-        selectedFile = null;
-        fileInput.value = "";
-        dropZone.style.display = "";
-        previewWrap.classList.remove("visible");
-        hideResults();
-      });
-
-      btnPredict.addEventListener("click", async () => {
-        if (!selectedFile) return;
-        hideResults();
-        loading.classList.add("visible");
-        btnPredict.disabled = true;
-        errorBox.classList.remove("visible");
-
-        try {
-          const form = new FormData();
-          form.append("file", selectedFile);
-
-          const resp = await fetch("/predict", { method: "POST", body: form });
-          const data = await resp.json();
-
-          if (!resp.ok) {
-            throw new Error(data.detail || "Prediction failed.");
-          }
-
-          showResults(data);
-        } catch (err) {
-          errorBox.textContent = `Error: ${err.message}`;
-          errorBox.classList.add("visible");
-        } finally {
-          loading.classList.remove("visible");
-          btnPredict.disabled = false;
+      function buildBin(genres) {
+        tabsEl.replaceChildren();
+        tabs.clear();
+        for (const g of genres) {
+          const li = document.createElement("li");
+          li.className = "tab";
+          li.setAttribute("aria-label", pretty(g));
+          const pct = document.createElement("span");
+          pct.className = "tab-pct";
+          const name = document.createElement("span");
+          name.className = "tab-name";
+          name.textContent = pretty(g);
+          li.append(pct, name);
+          tabsEl.append(li);
+          tabs.set(g, { li, pct, label: pretty(g) });
         }
-      });
+      }
 
-      function showResults(data) {
-        resultGenre.textContent = data.genre.toUpperCase();
-        resultConf.textContent = `${(data.confidence * 100).toFixed(1)}% confidence`;
+      function resetBin() {
+        tabsEl.classList.add("empty");
+        for (const { li, pct, label } of tabs.values()) {
+          li.style.setProperty("--p", 0);
+          li.style.removeProperty("--rank");
+          li.classList.remove("top");
+          li.setAttribute("aria-label", label);
+          pct.textContent = "";
+        }
+      }
 
-        const maxConf = data.top5[0].confidence;
-        renderBars(barsContainer, data.top5, maxConf);
-        renderBars(
-          allContainer,
-          Object.entries(data.all_scores).map(([genre, confidence]) => ({ genre, confidence })),
-          maxConf,
-        );
-
-        results.classList.add("visible");
-
-        // Animate bars after paint
-        requestAnimationFrame(() => {
-          document.querySelectorAll(".bar-fill").forEach((el) => {
-            el.style.width = el.dataset.pct + "%";
-          });
+      function fillBin(scores) {
+        const ranked = Object.entries(scores).sort((a, b) => b[1] - a[1]);
+        const max = ranked[0][1] || 1;
+        tabsEl.classList.remove("empty");
+        ranked.forEach(([g, p], rank) => {
+          const t = tabs.get(g);
+          if (!t) return;
+          t.li.style.setProperty("--p", (p / max).toFixed(4));
+          t.li.style.setProperty("--rank", rank);
+          t.li.classList.toggle("top", rank === 0);
+          t.li.setAttribute("aria-label", `${pretty(g)}, ${Math.round(p * 100)} percent`);
+          t.pct.textContent = rank < 5 ? percent(p) : "";
         });
       }
 
-      function renderBars(container, items, maxConf) {
-        container.replaceChildren();
-        for (const item of items) {
-          const row = document.createElement("div");
-          row.className = "bar-row";
-          const name = document.createElement("span");
-          name.className = "bar-name";
-          name.textContent = item.genre;
-          const track = document.createElement("div");
-          track.className = "bar-track";
-          const fill = document.createElement("div");
-          fill.className = "bar-fill";
-          fill.dataset.pct = ((item.confidence / maxConf) * 100).toFixed(1);
-          track.appendChild(fill);
-          const pct = document.createElement("span");
-          pct.className = "bar-pct";
-          pct.textContent = `${(item.confidence * 100).toFixed(1)}%`;
-          row.append(name, track, pct);
-          container.appendChild(row);
+      function show(id, text) {
+        const el = $(id);
+        el.textContent = text ?? "";
+        el.hidden = text == null;
+      }
+
+      async function classify(file) {
+        if (!file) return;
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+        previewUrl = URL.createObjectURL(file);
+        $("coverImg").src = previewUrl;
+        $("coverImg").hidden = false;
+        $("slotEmpty").hidden = true;
+
+        show("error", null);
+        show("genre", null);
+        show("rest", null);
+        show("lead", "Reading the cover…");
+        chooseBtn.disabled = true;
+        resetBin();
+
+        try {
+          const form = new FormData();
+          form.append("file", file);
+          const resp = await fetch("/predict", { method: "POST", body: form });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) {
+            throw new Error(data.detail || `The server returned an error (${resp.status}).`);
+          }
+
+          const [first, second, third] = data.top5;
+          show(
+            "lead",
+            first.confidence < 0.25 ? "Hard to call, but it leans towards" : "Looks most like",
+          );
+          show("genre", pretty(first.genre));
+          show(
+            "rest",
+            `${percent(first.confidence)}, then ${pretty(second.genre)} ` +
+              `${percent(second.confidence)} and ${pretty(third.genre)} ` +
+              `${percent(third.confidence)}.`,
+          );
+          fillBin(data.all_scores);
+        } catch (err) {
+          const offline = err instanceof TypeError;
+          $("coverImg").hidden = true;
+          $("slotEmpty").hidden = false;
+          show("lead", "Choose a cover to see its genre.");
+          show(
+            "error",
+            offline
+              ? "The server didn't respond. Check that it's running, then try again."
+              : err.message,
+          );
+        } finally {
+          chooseBtn.disabled = false;
+          fileInput.value = "";
         }
       }
 
-      function hideResults() {
-        results.classList.remove("visible");
-        errorBox.classList.remove("visible");
-      }
+      chooseBtn.addEventListener("click", () => fileInput.click());
+      fileInput.addEventListener("change", () => classify(fileInput.files[0]));
+
+      // The whole page is a drop target.
+      let dragDepth = 0;
+      window.addEventListener("dragenter", (e) => {
+        e.preventDefault();
+        dragDepth++;
+        document.body.classList.add("dragging");
+      });
+      window.addEventListener("dragover", (e) => e.preventDefault());
+      window.addEventListener("dragleave", () => {
+        if (--dragDepth <= 0) document.body.classList.remove("dragging");
+      });
+      window.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dragDepth = 0;
+        document.body.classList.remove("dragging");
+        classify(e.dataTransfer.files[0]);
+      });
+
+      fetch("/genres")
+        .then((r) => r.json())
+        .then((d) => buildBin(d.genres))
+        .catch(() => {});
+
+      fetch("/model")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((m) => {
+          if (!m || m.test_top1 == null) return;
+          show(
+            "accuracy",
+            `On covers it never saw during training, its top guess is right about ` +
+              `${inWords(m.test_top1)} times, and the right genre is in its top five ` +
+              `about ${inWords(m.test_top5)} times. Model: ${m.name}.`,
+          );
+        })
+        .catch(() => {});
     </script>
   </body>
 </html>
