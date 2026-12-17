@@ -1,0 +1,14 @@
+.git/
+.github/
+**/__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.DS_Store
+artifacts/
+reports/
+tests/
+scripts/
+# Only the served checkpoint is needed; the 100 MB CNN baseline is not.
+models/efficientnet_b2*

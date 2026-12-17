@@ -1,11 +1,6 @@
 services:
   genre-api:
-    build:
-      context: ./app
-      dockerfile: Dockerfile
+    build: .
     ports:
       - "8000:8000"
-    environment:
-      - MODEL_PATH=./best_model.pt
-      - LABEL_MAP_PATH=./label_map.txt
     restart: unless-stopped

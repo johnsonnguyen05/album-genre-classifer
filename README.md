@@ -1,239 +1,225 @@
-# Album Cover Genre Prediction
+# Album Cover → Genre Classifier
 
-A deep-learning project that predicts music genre from album cover images.
+Can you tell what an album sounds like from its cover? This project predicts one of
+**20 music genres** from album art. It compares a fine-tuned CNN against frozen
+CLIP embeddings, evaluates both on a held-out test set, and serves the best model
+through a FastAPI app with a small web UI.
 
-This repository contains:
+**Result:** a frozen CLIP ViT-L/14 encoder with a small MLP head gets
+**58.8% top-1 / 91.2% top-5** on held-out test covers. The fine-tuned EfficientNet-B2
+baseline gets **31.1% / 67.0%**. Chance is 5% / 25%.
 
-- A training script (`train.py`) and training dependencies at the project root.
-- A FastAPI inference app in `app/`.
-- A Dockerized setup to run the API in containers.
+![Confusion matrix of the served model](reports/clip_vit-l14_mlp/confusion_matrix.png)
 
-## Features
+## Results
 
-- Image classification with PyTorch + TorchVision (EfficientNet-B2 head).
-- FastAPI server with:
-  - `POST /predict` for image inference
-  - `GET /health` for health checks
-  - `GET /genres` for supported class labels
-  - `GET /` serving a simple web UI from `app/static/index.html`
-- Model checkpoint and label map loading from file or environment variables.
-- Docker support:
-  - Compose-based run
-  - Direct Docker build/run
+Test set: 3,000 covers, 150 per genre, never used for training or model selection.
+Validation accuracy picked the hyper-parameters and the served model. Full report:
+[`reports/RESULTS.md`](reports/RESULTS.md).
 
-## Model Performance
+| Model | Trainable params | Val top-1 | **Test top-1** (95% CI) | Test top-5 | Macro-F1 | CPU latency¹ |
+|---|---|---|---|---|---|---|
+| EfficientNet-B2, fine-tuned (original model) | 8.4M | –² | **31.1%** (29.4–32.7) | 67.0% | 0.296 | 350–400 ms |
+| CLIP ViT-B/16 zero-shot | 0 | 31.5% | **33.1%** (31.4–34.9) | 70.2% | 0.309 | – |
+| CLIP ViT-L/14 zero-shot | 0 | 37.0% | **36.2%** (34.6–37.9) | 77.1% | 0.364 | – |
+| CLIP ViT-B/16 + linear probe | 10k | 49.0% | **49.8%** (48.0–51.6) | 85.6% | 0.495 | ≈ MLP row³ |
+| CLIP ViT-B/16 + MLP head | 0.3M | 49.7% | **49.3%** (47.4–51.1) | 85.6% | 0.486 | 106 ms |
+| CLIP ViT-L/14 + linear probe | 15k | 57.1% | **58.1%** (56.3–59.9) | 90.6% | 0.578 | ≈ MLP row³ |
+| **CLIP ViT-L/14 + MLP head (served)** | 0.4M | **58.5%** | **58.8%** (57.1–60.6) | **91.2%** | **0.585** | 386 ms |
 
-The current `best_model.pt` was selected by validation accuracy during training.
+¹ Median single-image latency on CPU (Apple M5, 4 threads), measured end to end from
+PIL image to probabilities. The baseline measured 348 ms and 396 ms in two runs.
 
-- Best validation accuracy (`val_acc`): **0.3243**
-- Equivalent percentage: **32.43%**
+² The baseline's original "val" split is this project's test split. See
+[methodology](#evaluation-methodology).
 
-This value comes from the training summary:
+³ Not measured separately. The backbone dominates the cost, and the heads differ by under 1 ms.
+
+**Takeaways**
+
+- **Pretraining matters more than fine-tuning here.** CLIP learned from 400M
+  image–text pairs, so it already encodes "this looks like a metal record". Its
+  *zero-shot* accuracy, with no training at all, beats the CNN fine-tuned on 17k
+  covers. A linear classifier on its frozen embeddings almost doubles the CNN's accuracy.
+- **Model scale matters a lot.** ViT-L/14 beats ViT-B/16 by about 9 points at
+  about 3.6× the latency. The MLP head adds little over a linear probe; the gap is
+  inside the confidence intervals.
+- **Top-5 is the better measure of usefulness.** 91% of the time the true genre is
+  in the top 5, which is why the UI shows the full ranking.
+
+### Error analysis
+
+Per-genre F1 ranges from **0.86 (Classical)** down to **0.35 (Pop)**. The
+confusions mostly follow real musical neighbourhoods:
+
+- **Electronic subgenres:** DrumNBass → Techno (21%), Electronic → Pop (17%) and → Techno (15%).
+- **Metal subgenres:** DeathMetal ↔ DoomMetal (about 16% each way). HeavyMetal
+  separates more easily, since its art is more colourful and illustrated.
+- **Rock family:** Rock ↔ PsychedelicRock ↔ Blues; Folk → Country (17%).
+- **Pop and Electronic** are the hardest classes. They have no consistent visual
+  style, and their covers are often just a photo of the artist.
+
+### Data quality and leakage check
+
+Using the CLIP embeddings to look for near-duplicates turned up a real problem in the dataset:
+
+- 20,000 images contain only **19,226 unique files**. **1,416 images** are byte-identical copies
+  of the same cover **filed under two or more different genres**. For example, the
+  same Smokey Robinson cover appears as both *Soul* and *Reggae*. In reality genre is
+  multi-label, and this noise puts a hard ceiling on single-label accuracy.
+- 668 test covers (22%) have a train/val neighbour with cosine ≥ 0.90. Every pair
+  I inspected at that threshold was the same album art. With those removed, the served model
+  scores **59.7%**, so overlap doesn't inflate the headline number. The fine-tuned
+  CNN *drops* to 29.9%, which suggests it partly memorised duplicates.
+
+## Evaluation methodology
+
+- **Splits** ([`data.py`](src/genre_classifier/data.py)). The original project split
+  the data 85/15 (stratified, seed 42) and trained the baseline on the 85%. This
+  project reproduces that split exactly and uses the 15% as the **test set**, so the old
+  checkpoint can be scored fairly on images it never saw. A stratified 15% of the
+  remaining data is the **validation set** for all model selection:
+  14,450 train / 2,550 val / 3,000 test.
+- **Checking that the split was reproduced:** the baseline scores about 41–47% on its
+  own training images but 31% on test, which confirms the test images are unseen.
+  The baseline's originally reported "32.4% val accuracy" was the best of 20 epochs
+  scored on this same split. That selection makes it slightly optimistic, which
+  accounts for the gap to 31.1%.
+- **Selection on val only.** Logistic-regression C and the MLP's width, dropout and
+  weight decay were tuned on val. The test set was used only for final reporting.
+- **95% confidence intervals** come from a percentile bootstrap (2,000 resamples).
+  Differences under about 2 points between models are not significant.
+- **End-to-end check.** The served checkpoints were re-scored from raw images through
+  the same `Predictor` the API uses, and they match the cached-feature numbers
+  (58.80% vs 58.77%).
+
+## How it works
+
+```
+cover image ──► CLIP ViT-L/14 image encoder (frozen) ──► 768-d embedding (L2-normalised)
+                                                         │
+                                                         ▼
+                                     MLP head 768→512→20 (0.4M params) ──► softmax
+```
+
+The image features are computed once and cached, so training a head takes seconds
+on a laptop CPU. The deployable checkpoint holds only the head (1.6 MB) and the name
+of the backbone, and the backbone is downloaded from Hugging Face.
+
+## Project structure
 
 ```text
-Training complete!  Best val_acc = 0.3243
-Best model saved to: /content/drive/MyDrive/album_checkpoints/best_model.pt
+├── src/genre_classifier/     # installable package, shared by training and serving
+│   ├── data.py               #   dataset loading + fixed train/val/test split
+│   ├── models.py             #   EfficientNet-B2, ClipProbe head, checkpoint I/O
+│   ├── clip.py               #   frozen CLIP image/text encoders
+│   ├── predictor.py          #   unified inference for any checkpoint
+│   ├── metrics.py            #   top-k, per-class P/R/F1, confusion matrix, bootstrap CI
+│   └── reporting.py          #   metrics.json + confusion-matrix plots
+├── scripts/
+│   ├── extract_features.py   # cache CLIP embeddings for every split
+│   ├── train_probe.py        # zero-shot + linear probe + MLP head, selected on val
+│   ├── train_cnn.py          # EfficientNet-B2 fine-tuning (the baseline recipe)
+│   ├── evaluate.py           # end-to-end test-set evaluation of any checkpoint
+│   ├── check_duplicates.py   # leakage / duplicate analysis
+│   └── make_report.py        # builds reports/RESULTS.md
+├── models/
+│   ├── clip_vit-l14_probe.pt         # served model (head only)
+│   ├── clip_vit-b16_probe.pt         # smaller, ~3.6× faster alternative
+│   └── efficientnet_b2_baseline.pt   # original fine-tuned CNN
+├── reports/                  # metrics JSON + confusion matrices per model, RESULTS.md
+├── app/                      # FastAPI server + static web UI
+├── tests/                    # pytest suite (no network or real weights needed)
+├── Dockerfile, docker-compose.yml
+└── .github/workflows/ci.yml  # lint, tests, Docker build + smoke test
 ```
 
-## Project Structure
+## Quick start
 
-```text
-genre-prediction/
-├── requirements.txt          # training dependencies
-├── train.py                  # training script
-├── docker-compose.yml        # compose-based API startup
-├── checkpoints/              # training checkpoints (generated)
-└── app/
-    ├── main.py               # FastAPI app
-    ├── requirements.txt      # inference/API dependencies
-    ├── Dockerfile            # container image definition
-    ├── best_model.pt         # model checkpoint used by API
-    ├── label_map.txt         # class index -> genre mapping
-    └── static/
-        └── index.html
-```
-
-## Requirements
-
-- Python 3.9+ (3.11 recommended)
-- pip
-- Optional for containers:
-  - Docker Engine
-  - Docker Compose (v2, via `docker compose`)
-
-## Dataset
-
-Training data comes from the Hugging Face dataset:
-
-- `eong/20k-Album-Covers-within-20-Genres`
-- Link: https://huggingface.co/datasets/eong/20k-Album-Covers-within-20-Genres
-
-Genres available in this project label mapping (`app/label_map.txt`):
-
-- Blues
-- Classical
-- Country
-- DeathMetal
-- DoomMetal
-- DrumNBass
-- Electronic
-- Folk
-- Grime
-- HeavyMetal
-- HipHop
-- Jazz
-- LoFi
-- Pop
-- PsychedelicRock
-- Punk
-- Reggae
-- Rock
-- Soul
-- Techno
-
-## Run Locally (Without Docker)
-
-Run the API directly on your machine.
-
-Important: to run the FastAPI app, install dependencies from inside `app/` (not the root training `requirements.txt`).
-
-1. Go to the app directory:
+Requires Python 3.10+.
 
 ```bash
-cd app
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[app]"
+uvicorn app.main:app --port 8000
 ```
 
-2. Create and activate a virtual environment:
+Open http://localhost:8000 for the UI or http://localhost:8000/docs for the API docs.
+The first start downloads the CLIP ViT-L/14 weights (about 1.7 GB). The server uses
+CUDA, then Apple MPS, then CPU, whichever is available first.
+
+To serve the lighter model instead:
+`MODEL_PATH=models/clip_vit-b16_probe.pt uvicorn app.main:app`.
+
+### Docker
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
+docker compose up --build      # or: docker build -t genre-api . && docker run -p 8000:8000 genre-api
 ```
 
-3. Install app dependencies:
+The image uses CPU-only PyTorch and bakes in the CLIP weights at build time, so
+containers start without network access.
+
+## API
+
+| Endpoint | Description |
+|---|---|
+| `POST /predict` | multipart `file` (JPEG/PNG/WebP, ≤ 10 MB) → `genre`, `confidence`, `top5`, `all_scores` |
+| `GET /model` | served model name, backbone, val/test accuracy |
+| `GET /genres` | the 20 class names |
+| `GET /health` | status, device, model name |
 
 ```bash
-pip install -r requirements.txt
+curl -F "file=@cover.jpg" http://localhost:8000/predict
 ```
 
-4. Start the FastAPI server:
+```json
+{"genre": "Rock", "confidence": 0.4063,
+ "top5": [{"genre": "Rock", "confidence": 0.4063}, {"genre": "Pop", "confidence": ...}, ...],
+ "all_scores": {"Rock": 0.4063, "Pop": ..., ...}}
+```
+
+Uploads are checked by decoding the bytes, not by trusting the declared content type.
+Uploads that are too large are rejected with 413, and undecodable ones with 400.
+
+## Reproducing the results
 
 ```bash
-uvicorn main:app --reload --host 0.0.0.0 --port 8000
+pip install -e ".[app,train,dev]"
+
+python scripts/extract_features.py --backbone vit-b16   # ~5 min on Apple M5
+python scripts/extract_features.py --backbone vit-l14   # ~15 min on Apple M5
+python scripts/train_probe.py --backbone vit-b16        # ~1 min, CPU
+python scripts/train_probe.py --backbone vit-l14
+
+python scripts/evaluate.py models/efficientnet_b2_baseline.pt --key efficientnet_b2
+python scripts/evaluate.py models/clip_vit-l14_probe.pt     --key clip_vit-l14_mlp
+python scripts/evaluate.py models/clip_vit-b16_probe.pt     --key clip_vit-b16_mlp
+python scripts/check_duplicates.py
+python scripts/make_report.py                           # → reports/RESULTS.md
 ```
 
-5. Open:
+The dataset ([`eong/20k-Album-Covers-within-20-Genres`](https://huggingface.co/datasets/eong/20k-Album-Covers-within-20-Genres),
+about 240 MB, 1,000 covers per genre, from a
+[Kaggle dataset](https://www.kaggle.com/datasets/michaeljkerr/20k-album-covers-within-20-genres))
+downloads automatically on first use.
 
-- App UI: http://localhost:8000
-- API docs: http://localhost:8000/docs
+To retrain the CNN baseline (a few hours on a laptop GPU), run
+`python scripts/train_cnn.py --epochs 20`. Add `--limit 64 --epochs 2` for a quick
+smoke test.
 
-## Run With Docker (Way 1: Docker Compose)
-
-From the project root:
+## Development
 
 ```bash
-docker compose up --build
+pip install -e ".[app,dev]"
+ruff check .
+pytest -q
 ```
 
-Open:
+## Possible next steps
 
-- App UI: http://localhost:8000
-- API docs: http://localhost:8000/docs
-
-Stop:
-
-```bash
-docker compose down
-```
-
-## Run With Docker (Way 2: Direct Docker CLI)
-
-From the project root:
-
-1. Build image:
-
-```bash
-docker build -t genre-api ./app
-```
-
-2. Run container:
-
-```bash
-docker run --rm -p 8000:8000 --name genre-api genre-api
-```
-
-Open:
-
-- App UI: http://localhost:8000
-- API docs: http://localhost:8000/docs
-
-Stop:
-
-- Press `Ctrl+C` in the running terminal.
-
-## Environment Variables
-
-The app supports these variables:
-
-- `MODEL_PATH` (default: `./best_model.pt`)
-- `LABEL_MAP_PATH` (default: `./label_map.txt`)
-
-Examples:
-
-```bash
-MODEL_PATH=./best_model.pt LABEL_MAP_PATH=./label_map.txt uvicorn main:app --reload
-```
-
-In Docker Compose, these are already set in `docker-compose.yml`.
-
-## API Usage
-
-### `POST /predict`
-
-Accepts a multipart image file (`jpeg`, `png`, `webp`) and returns:
-
-- top predicted `genre`
-- `confidence`
-- `top5` predictions
-- `all_scores`
-
-Quick curl example:
-
-```bash
-curl -X POST "http://localhost:8000/predict" \
-  -H "accept: application/json" \
-  -H "Content-Type: multipart/form-data" \
-  -F "file=@/path/to/cover.jpg"
-```
-
-### `GET /health`
-
-Returns service health, active device, and model path.
-
-### `GET /genres`
-
-Returns the list of supported genres.
-
-## Training (Optional)
-
-Training uses root-level files:
-
-```bash
-pip install -r requirements.txt
-python train.py
-```
-
-Saved checkpoints are typically written under `checkpoints/`.
-
-## Troubleshooting
-
-- Model not found:
-  - Ensure `app/best_model.pt` exists, or set `MODEL_PATH`.
-- Label map not found:
-  - Ensure `app/label_map.txt` exists, or set `LABEL_MAP_PATH`.
-- Port already in use:
-  - Change host port mapping (for Docker) or run uvicorn on another port.
-- Slow/CPU inference:
-  - The app auto-selects `cuda`, then `mps`, then `cpu`.
-
-## License
+- **Treat genre as multi-label:** merge duplicate covers into one image with several
+  labels and train with a sigmoid/BCE head. This removes the label noise described above.
+- **Deduplicate before splitting**, so the test set has no near-copies of training images.
+- **Fine-tune CLIP end to end** (or with LoRA) instead of only training a head on top.
+- **Try newer backbones** (SigLIP, EVA-CLIP) under the same probe protocol.

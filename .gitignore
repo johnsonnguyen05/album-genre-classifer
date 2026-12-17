@@ -42,3 +42,6 @@ checkpoints/
 
 # Local container and runtime clutter
 *.pid
+
+# Cached CLIP features, saved probabilities, and other regenerable outputs
+artifacts/
