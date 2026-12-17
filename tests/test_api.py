@@ -29,7 +29,7 @@ def test_model_info(client):
 
 def test_index_served(client):
     r = client.get("/")
-    assert r.status_code == 200 and "ALBUM" in r.text
+    assert r.status_code == 200 and "<title>Guess the genre from the cover</title>" in r.text
 
 
 @pytest.mark.parametrize("fmt", ["PNG", "JPEG", "WEBP"])
