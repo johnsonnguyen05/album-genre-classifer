@@ -5,6 +5,10 @@ Can you tell what an album sounds like from its cover? This project predicts one
 CLIP embeddings, evaluates both on a held-out test set, and serves the best model
 through a FastAPI app with a small web UI.
 
+**Live demo: [huggingface.co/spaces/johnsonnguyen78/album-genre-classifier](https://huggingface.co/spaces/johnsonnguyen78/album-genre-classifier).**
+The model runs entirely in your browser, so no server is involved and covers never
+leave your device.
+
 **Result:** a frozen CLIP ViT-L/14 encoder with a small MLP head gets
 **58.8% top-1 / 91.2% top-5** on held-out test covers. The fine-tuned EfficientNet-B2
 baseline gets **31.1% / 67.0%**. Chance is 5% / 25%.
@@ -26,6 +30,7 @@ Validation accuracy picked the hyper-parameters and the served model. Full repor
 | CLIP ViT-B/16 + MLP head | 0.3M | 49.7% | **49.3%** (47.4–51.1) | 85.6% | 0.486 | 106 ms |
 | CLIP ViT-L/14 + linear probe | 15k | 57.1% | **58.1%** (56.3–59.9) | 90.6% | 0.578 | ≈ MLP row³ |
 | **CLIP ViT-L/14 + MLP head (served)** | 0.4M | **58.5%** | **58.8%** (57.1–60.6) | **91.2%** | **0.585** | 386 ms |
+| CLIP ViT-L/14, 4-bit ONNX + MLP head (browser demo) | 0.4M | – | **58.2%** (56.5–60.0) | 90.7% | 0.579 | see below |
 
 ¹ Median single-image latency on CPU (Apple M5, 4 threads), measured end to end from
 PIL image to probabilities. The baseline measured 348 ms and 396 ms in two runs.
@@ -106,6 +111,39 @@ The image features are computed once and cached, so training a head takes second
 on a laptop CPU. The deployable checkpoint holds only the head (1.6 MB) and the name
 of the backbone, and the backbone is downloaded from Hugging Face.
 
+### In-browser demo
+
+The [live demo](https://huggingface.co/spaces/johnsonnguyen78/album-genre-classifier)
+is the same page as the FastAPI app, served as static files. When no server answers
+`/health`, the page runs the model itself:
+
+- **Encoder:** a 4-bit ONNX export of CLIP ViT-L/14
+  ([`Xenova/clip-vit-large-patch14`](https://huggingface.co/Xenova/clip-vit-large-patch14),
+  194 MB, cached after the first visit), run with
+  [Transformers.js](https://huggingface.co/docs/transformers.js). It uses the GPU through
+  WebGPU where the browser has it, and multi-threaded WebAssembly otherwise. Multi-threading
+  relies on cross-origin isolation headers, which are set in the Space config.
+- **Head:** `scripts/export_web.py` writes the trained MLP head to a 1.6 MB float32 file,
+  and the page runs it in a few dozen lines of JavaScript. `tests/test_export_web.py` checks
+  that this file format reproduces the PyTorch head's outputs.
+
+**Choosing the encoder.** Each candidate ONNX export was measured with
+`scripts/eval_onnx.py` on 600 test covers, alongside the full-precision encoder on the same covers (57.5%):
+
+| ONNX encoder | Download | Top-1 |
+|---|---|---|
+| ViT-B/16, 8-bit | 88 MB | 47.0% |
+| ViT-L/14, 8-bit | 307 MB | 53.3% |
+| **ViT-L/14, 4-bit** | **194 MB** | **56.3%** |
+
+8-bit quantization of weights *and* activations cost 3–4 points, while 4-bit
+weight-only quantization cost about 1. On the full test set the 4-bit encoder scores
+58.2% top-1, against 58.8% at full precision. The browser's own image resizing shifts
+probabilities by a point or two compared with Python, without changing the ranking.
+
+**Speed** (Apple M5, Chrome): 0.2–0.6 s per cover with WebGPU, and about 2 s with
+multi-threaded WebAssembly (8 s without cross-origin isolation).
+
 ## Project structure
 
 ```text
@@ -122,13 +160,15 @@ of the backbone, and the backbone is downloaded from Hugging Face.
 │   ├── train_cnn.py          # EfficientNet-B2 fine-tuning (the baseline recipe)
 │   ├── evaluate.py           # end-to-end test-set evaluation of any checkpoint
 │   ├── check_duplicates.py   # leakage / duplicate analysis
-│   └── make_report.py        # builds reports/RESULTS.md
+│   ├── make_report.py        # builds reports/RESULTS.md
+│   ├── export_web.py         # exports the head for the in-browser demo
+│   └── eval_onnx.py          # accuracy of the quantized browser encoder
 ├── models/
 │   ├── clip_vit-l14_probe.pt         # served model (head only)
 │   ├── clip_vit-b16_probe.pt         # smaller, ~3.6× faster alternative
 │   └── efficientnet_b2_baseline.pt   # original fine-tuned CNN
 ├── reports/                  # metrics JSON + confusion matrices per model, RESULTS.md
-├── app/                      # FastAPI server + static web UI
+├── app/                      # FastAPI server + web UI (also runs standalone in a browser)
 ├── tests/                    # pytest suite (no network or real weights needed)
 ├── Dockerfile, docker-compose.yml
 └── .github/workflows/ci.yml  # lint, tests, Docker build + smoke test
@@ -197,7 +237,17 @@ python scripts/evaluate.py models/clip_vit-l14_probe.pt     --key clip_vit-l14_m
 python scripts/evaluate.py models/clip_vit-b16_probe.pt     --key clip_vit-b16_mlp
 python scripts/check_duplicates.py
 python scripts/make_report.py                           # → reports/RESULTS.md
+
+# In-browser demo: measure the quantized encoder, then export the head
+python scripts/eval_onnx.py models/clip_vit-l14_probe.pt \
+    --onnx-repo Xenova/clip-vit-large-patch14 --file vision_model_q4   # → reports/browser_demo.json
+python scripts/export_web.py models/clip_vit-l14_probe.pt \
+    --onnx-repo Xenova/clip-vit-large-patch14 --dtype q4 --download-mb 194 \
+    --test-top1 0.5817 --test-top5 0.9067 --name "CLIP ViT-L/14 (4-bit) + MLP head"
 ```
+
+To try the in-browser mode locally, serve `app/static/` with any static file server,
+for example `python -m http.server -d app/static`.
 
 The dataset ([`eong/20k-Album-Covers-within-20-Genres`](https://huggingface.co/datasets/eong/20k-Album-Covers-within-20-Genres),
 about 240 MB, 1,000 covers per genre, from a

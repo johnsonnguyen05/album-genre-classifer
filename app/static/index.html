@@ -202,6 +202,18 @@
         font-size: 0.875rem;
       }
 
+      .model-status {
+        flex-basis: 100%;
+        margin: 0;
+        color: var(--ink-soft);
+        font-size: 0.875rem;
+        font-variant-numeric: tabular-nums;
+      }
+
+      body:not([data-mode="server"]) .server-only {
+        display: none;
+      }
+
       [hidden] {
         display: none !important;
       }
@@ -464,6 +476,7 @@
           <button class="choose" id="choose" type="button">Choose a cover</button>
           <button class="paste" id="paste" type="button" hidden>Paste image</button>
           <span class="hint" id="hint">or drop one anywhere on the page</span>
+          <p class="model-status" id="modelStatus" aria-live="polite" hidden></p>
           <input
             id="file"
             type="file"
@@ -490,8 +503,9 @@
       <footer class="notes">
         <p id="accuracy" hidden></p>
         <p class="links">
-          <a href="/model">Model details</a>
-          <a href="/docs">API documentation</a>
+          <a class="server-only" href="model">Model details</a>
+          <a class="server-only" href="docs">API documentation</a>
+          <a href="https://github.com/johnsonnguyen05/album-genre-classifer">Source code</a>
         </p>
       </footer>
     </main>
@@ -514,16 +528,6 @@
       const SPECIAL = { DrumNBass: "Drum & Bass", LoFi: "Lo-Fi" };
       const pretty = (g) => SPECIAL[g] || g.replace(/(?<!^)(?=[A-Z])/g, " ");
       const percent = (p) => (p < 0.005 ? "<1%" : `${Math.round(p * 100)}%`);
-
-      // "3 in 5": the simplest fraction (denominator up to 10) closest to p.
-      function inWords(p) {
-        let best = [1, 1];
-        for (let d = 1; d <= 10; d++) {
-          const n = Math.round(p * d);
-          if (Math.abs(n / d - p) < Math.abs(best[0] / best[1] - p) - 1e-9) best = [n, d];
-        }
-        return `${best[0]} in ${best[1]}`;
-      }
 
       function buildBin(genres) {
         tabsEl.replaceChildren();
@@ -591,38 +595,21 @@
         resetBin();
 
         try {
-          const form = new FormData();
-          form.append("file", file);
-          const resp = await fetch("/predict", { method: "POST", body: form });
-          const data = await resp.json().catch(() => ({}));
-          if (!resp.ok) {
-            throw new Error(data.detail || `The server returned an error (${resp.status}).`);
-          }
-
-          const [first, second, third] = data.top5;
-          show(
-            "lead",
-            first.confidence < 0.25 ? "Hard to call, but it leans towards" : "Looks most like",
-          );
-          show("genre", pretty(first.genre));
+          const scores = await (await backend).predict(file);
+          const [first, second, third] = Object.entries(scores).sort((a, b) => b[1] - a[1]);
+          show("lead", first[1] < 0.25 ? "Hard to call, but it leans towards" : "Looks most like");
+          show("genre", pretty(first[0]));
           show(
             "rest",
-            `${percent(first.confidence)}, then ${pretty(second.genre)} ` +
-              `${percent(second.confidence)} and ${pretty(third.genre)} ` +
-              `${percent(third.confidence)}.`,
+            `${percent(first[1])}, then ${pretty(second[0])} ${percent(second[1])} ` +
+              `and ${pretty(third[0])} ${percent(third[1])}.`,
           );
-          fillBin(data.all_scores);
+          fillBin(scores);
         } catch (err) {
-          const offline = err instanceof TypeError;
           $("coverImg").hidden = true;
           $("slotEmpty").hidden = false;
           show("lead", "Choose a cover to see its genre.");
-          show(
-            "error",
-            offline
-              ? "The server didn't respond. Check that it's running, then try again."
-              : err.message,
-          );
+          show("error", err.message);
         } finally {
           chooseBtn.disabled = pasteBtn.disabled = false;
           fileInput.value = "";
@@ -686,23 +673,144 @@
         classify(e.dataTransfer.files[0]);
       });
 
-      fetch("/genres")
-        .then((r) => r.json())
-        .then((d) => buildBin(d.genres))
-        .catch(() => {});
+      // ---------------------------------------------------------------------
+      // Two ways to run the model, chosen at load time:
+      //  * server:  the FastAPI app answers /health and does the work in /predict.
+      //  * browser: static hosting (e.g. a Hugging Face static Space). CLIP runs
+      //             in the page via Transformers.js; the small classifier head
+      //             exported by scripts/export_web.py runs in plain JavaScript.
+      // ---------------------------------------------------------------------
 
-      fetch("/model")
-        .then((r) => (r.ok ? r.json() : null))
-        .then((m) => {
-          if (!m || m.test_top1 == null) return;
+      async function serverBackend() {
+        const info = await fetch("model").then((r) => (r.ok ? r.json() : {}));
+        const { genres } = await fetch("genres").then((r) => r.json());
+        return {
+          info,
+          genres,
+          async predict(file) {
+            const form = new FormData();
+            form.append("file", file);
+            let resp;
+            try {
+              resp = await fetch("predict", { method: "POST", body: form });
+            } catch {
+              throw new Error("The server didn't respond. Check that it's running, then try again.");
+            }
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.detail || `The server returned an error (${resp.status}).`);
+            return data.all_scores;
+          },
+        };
+      }
+
+      // Error function (Abramowitz & Stegun 7.1.26, |error| < 1.5e-7) for exact GELU.
+      function erf(x) {
+        const s = Math.sign(x), a = Math.abs(x), t = 1 / (1 + 0.3275911 * a);
+        const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-a * a);
+        return s * y;
+      }
+
+      function runHead(meta, weights, embedding) {
+        let x = Float32Array.from(embedding);
+        const norm = Math.hypot(...x) || 1;
+        x = x.map((v) => v / norm);
+        meta.layers.forEach((layer, li) => {
+          const wEnd = layer.offset + layer.in * layer.out;
+          const y = new Float32Array(layer.out);
+          for (let o = 0; o < layer.out; o++) {
+            let sum = weights[wEnd + o];
+            const row = layer.offset + o * layer.in;
+            for (let i = 0; i < layer.in; i++) sum += weights[row + i] * x[i];
+            y[o] = sum;
+          }
+          const last = li === meta.layers.length - 1;
+          x = last ? y : y.map((v) => 0.5 * v * (1 + erf(v / Math.SQRT2)));
+        });
+        const max = Math.max(...x);
+        const exp = x.map((v) => Math.exp(v - max));
+        const total = exp.reduce((a, b) => a + b, 0);
+        return Object.fromEntries(meta.label_names.map((g, i) => [g, exp[i] / total]));
+      }
+
+      async function browserBackend() {
+        const meta = await fetch("model/meta.json").then((r) => r.json());
+        const weights = new Float32Array(await fetch("model/head.bin").then((r) => r.arrayBuffer()));
+        const status = $("modelStatus");
+        const size = `${Math.round(meta.download_mb)} MB`;
+        status.textContent = `Downloading the model (${size}, first visit only)…`;
+        status.hidden = false;
+
+        const ready = (async () => {
+          const tf = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js");
+          const files = {};
+          const progress = (e) => {
+            if (e.status !== "progress" || !e.total) return;
+            files[e.file] = e;
+            const all = Object.values(files);
+            const pct = (100 * all.reduce((a, f) => a + f.loaded, 0)) / all.reduce((a, f) => a + f.total, 0);
+            status.textContent = `Downloading the model (${size}, first visit only): ${Math.floor(pct)}%`;
+          };
+          // Use the GPU through WebGPU where the browser offers it; otherwise the CPU (WASM).
+          const load = (device) =>
+            tf.CLIPVisionModelWithProjection.from_pretrained(meta.onnx_repo, {
+              dtype: meta.dtype,
+              device,
+              progress_callback: progress,
+            });
+          const gpu = await navigator.gpu?.requestAdapter().catch(() => null);
+          const [processor, model] = await Promise.all([
+            tf.AutoProcessor.from_pretrained(meta.onnx_repo),
+            gpu ? load("webgpu").catch(() => load("wasm")) : load("wasm"),
+          ]);
+          status.textContent = "The model runs in your browser, so your covers never leave your device.";
+          return { tf, processor, model };
+        })();
+        ready.catch(() => {
+          status.textContent = "The model couldn't be downloaded. Check your connection, then reload the page.";
+        });
+
+        return {
+          info: meta,
+          genres: meta.label_names,
+          async predict(file) {
+            let loaded;
+            try {
+              loaded = await ready;
+            } catch {
+              throw new Error("The model couldn't be downloaded. Check your connection, then reload the page.");
+            }
+            const { tf, processor, model } = loaded;
+            let image;
+            try {
+              image = await tf.RawImage.fromBlob(file);
+            } catch {
+              throw new Error("Could not read that file as an image. Use JPEG, PNG or WebP.");
+            }
+            const { image_embeds } = await model(await processor(image));
+            return runHead(meta, weights, image_embeds.data);
+          },
+        };
+      }
+
+      const backend = fetch("health")
+        .then((r) => r.ok)
+        .catch(() => false)
+        .then((server) => (server ? serverBackend() : browserBackend()));
+
+      backend
+        .then((b) => {
+          document.body.dataset.mode = b.info.onnx_repo ? "browser" : "server";
+          buildBin(b.genres);
+          const m = b.info;
+          if (m.test_top1 == null) return;
           show(
             "accuracy",
-            `On covers it never saw during training, its top guess is right about ` +
-              `${inWords(m.test_top1)} times, and the right genre is in its top five ` +
-              `about ${inWords(m.test_top5)} times. Model: ${m.name}.`,
+            `On covers it never saw during training, its top guess is right ` +
+              `${Math.round(m.test_top1 * 100)}% of the time, and the right genre is in its ` +
+              `top five ${Math.round(m.test_top5 * 100)}% of the time. Model: ${m.name}.`,
           );
         })
-        .catch(() => {});
+        .catch(() => show("error", "The page couldn't load the model details. Reload to try again."));
     </script>
   </body>
 </html>

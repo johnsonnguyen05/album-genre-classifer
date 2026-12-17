@@ -1,0 +1,43 @@
+{
+ "name": "CLIP ViT-L/14 (4-bit) + MLP head",
+ "label_names": [
+  "Blues",
+  "Classical",
+  "Country",
+  "DeathMetal",
+  "DoomMetal",
+  "DrumNBass",
+  "Electronic",
+  "Folk",
+  "Grime",
+  "HeavyMetal",
+  "HipHop",
+  "Jazz",
+  "LoFi",
+  "Pop",
+  "PsychedelicRock",
+  "Punk",
+  "Reggae",
+  "Rock",
+  "Soul",
+  "Techno"
+ ],
+ "onnx_repo": "Xenova/clip-vit-large-patch14",
+ "dtype": "q4",
+ "download_mb": 194.0,
+ "test_top1": 0.5817,
+ "test_top5": 0.9067,
+ "layers": [
+  {
+   "in": 768,
+   "out": 512,
+   "offset": 0
+  },
+  {
+   "in": 512,
+   "out": 20,
+   "offset": 393728
+  }
+ ],
+ "activation": "gelu"
+}
