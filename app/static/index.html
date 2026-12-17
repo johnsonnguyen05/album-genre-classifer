@@ -175,9 +175,26 @@
         background: #2d3d5e;
       }
 
-      .choose:disabled {
+      .choose:disabled,
+      .paste:disabled {
         cursor: progress;
         opacity: 0.7;
+      }
+
+      .paste {
+        font: inherit;
+        font-weight: 700;
+        font-stretch: 100%;
+        color: var(--ink);
+        background: transparent;
+        border: 1.5px solid var(--ink);
+        border-radius: 6px;
+        padding: calc(0.7rem - 1.5px) 1.25rem;
+        cursor: pointer;
+      }
+
+      .paste:hover {
+        background: var(--card);
       }
 
       .hint {
@@ -445,7 +462,8 @@
 
         <div class="actions">
           <button class="choose" id="choose" type="button">Choose a cover</button>
-          <span class="hint">or drop one anywhere on the page</span>
+          <button class="paste" id="paste" type="button" hidden>Paste image</button>
+          <span class="hint" id="hint">or drop one anywhere on the page</span>
           <input
             id="file"
             type="file"
@@ -483,6 +501,13 @@
       const tabsEl = $("tabs");
       const fileInput = $("file");
       const chooseBtn = $("choose");
+      const pasteBtn = $("paste");
+      const PASTE_KEY = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+        ? "⌘V"
+        : "Ctrl+V";
+      const NO_IMAGE_IN_CLIPBOARD =
+        "Your clipboard doesn't hold an image. Right-click a cover in another tab, " +
+        "choose Copy image, then paste it here.";
       const tabs = new Map(); // raw genre name -> { li, pct, label }
       let previewUrl = null;
 
@@ -562,7 +587,7 @@
         show("genre", null);
         show("rest", null);
         show("lead", "Reading the cover…");
-        chooseBtn.disabled = true;
+        chooseBtn.disabled = pasteBtn.disabled = true;
         resetBin();
 
         try {
@@ -599,13 +624,49 @@
               : err.message,
           );
         } finally {
-          chooseBtn.disabled = false;
+          chooseBtn.disabled = pasteBtn.disabled = false;
           fileInput.value = "";
         }
       }
 
       chooseBtn.addEventListener("click", () => fileInput.click());
       fileInput.addEventListener("change", () => classify(fileInput.files[0]));
+
+      // Paste an image copied from anywhere (another tab, a chat, a screenshot tool).
+      window.addEventListener("paste", (e) => {
+        if (chooseBtn.disabled) return;
+        const item = [...(e.clipboardData?.items || [])].find(
+          (i) => i.kind === "file" && i.type.startsWith("image/"),
+        );
+        e.preventDefault();
+        if (item) classify(item.getAsFile());
+        else show("error", NO_IMAGE_IN_CLIPBOARD);
+      });
+
+      // A button for devices without a keyboard shortcut, where the browser allows it.
+      if (navigator.clipboard?.read) {
+        pasteBtn.hidden = false;
+        pasteBtn.addEventListener("click", async () => {
+          try {
+            for (const item of await navigator.clipboard.read()) {
+              const type = item.types.find((t) => t.startsWith("image/"));
+              if (type) {
+                const blob = await item.getType(type);
+                const ext = type.split("/")[1] || "png";
+                return classify(new File([blob], `pasted-cover.${ext}`, { type }));
+              }
+            }
+            show("error", NO_IMAGE_IN_CLIPBOARD);
+          } catch (err) {
+            show("error", 
+              err?.name === "NotAllowedError"
+                ? `The browser blocked clipboard access. Press ${PASTE_KEY} on the page instead.`
+                : NO_IMAGE_IN_CLIPBOARD,
+            );
+          }
+        });
+      }
+      $("hint").textContent = `or drop or paste (${PASTE_KEY}) a cover anywhere on the page`;
 
       // The whole page is a drop target.
       let dragDepth = 0;
